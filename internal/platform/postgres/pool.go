@@ -10,14 +10,17 @@ import (
 
 // NewPool creates a configured pgxpool.Pool and verifies connectivity with an
 // immediate Ping. If Ping fails, the pool is closed before returning the error.
-func NewPool(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
+func NewPool(ctx context.Context, dsn string, maxConns int32) (*pgxpool.Pool, error) {
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("parse postgres dsn: %w", err)
 	}
 
-	cfg.MinConns = 2
-	cfg.MaxConns = 10
+	if maxConns <= 0 {
+		maxConns = 10
+	}
+	cfg.MinConns = min(2, maxConns)
+	cfg.MaxConns = maxConns
 	cfg.MaxConnLifetime = time.Hour
 	cfg.MaxConnLifetimeJitter = 5 * time.Minute
 	cfg.MaxConnIdleTime = 15 * time.Minute

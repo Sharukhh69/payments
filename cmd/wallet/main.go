@@ -3,20 +3,33 @@ package main
 import (
 	"context"
 	"errors"
-	"log/slog"
+	"fmt"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
+	"github.com/sharukhh69/payment/internal/platform/httpx"
+	"github.com/sharukhh69/payment/internal/platform/logging"
 	"github.com/sharukhh69/payment/internal/platform/postgres"
 )
 
-const defaultDatabaseURL = "postgres://payments:payments@localhost:5432/wallet?sslmode=disable"
+var version = "dev"
 
 func main() {
-	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	cfg, err := loadConfig()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "invalid configuration:\n%v\n", err)
+		os.Exit(1)
+	}
+
+	logger := logging.New(logging.Options{
+		Service: "wallet",
+		Version: version,
+		Level:   cfg.LogLevel,
+		Format:  cfg.LogFormat,
+	})
 
 	ctx, stop := signal.NotifyContext(
 		context.Background(),
@@ -25,12 +38,7 @@ func main() {
 	)
 	defer stop()
 
-	dbURL := os.Getenv("WALLET_DATABASE_URL")
-	if dbURL == "" {
-		dbURL = defaultDatabaseURL
-	}
-
-	pool, err := postgres.NewPool(ctx, dbURL)
+	pool, err := postgres.NewPool(ctx, cfg.DatabaseURL, cfg.DBMaxConns)
 	if err != nil {
 		logger.Error("failed to connect to postgres", "err", err)
 		os.Exit(1)
@@ -39,36 +47,39 @@ func main() {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		logger.Info("health check", "remote", r.RemoteAddr)
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(`{"status":"ok"}` + "\n"))
+		_ = httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
 
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
 		pingCtx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
 
-		w.Header().Set("Content-Type", "application/json")
 		if err := pool.Ping(pingCtx); err != nil {
-			logger.Warn("readiness check failed", "err", err)
-			w.WriteHeader(http.StatusServiceUnavailable)
-			w.Write([]byte(`{"status":"unavailable"}` + "\n"))
+			logger.WarnContext(r.Context(), "readiness check failed", "err", err)
+			_ = httpx.WriteJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "unavailable"})
 			return
 		}
 
-		w.WriteHeader(http.StatusOK)
-		w.Write([]byte(`{"status":"ready"}` + "\n"))
+		_ = httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 	})
 
+	mux.HandleFunc("/", httpx.NotFound)
+
+	handler := httpx.Chain(
+		mux,
+		httpx.RequestID,
+		httpx.AccessLog(logger),
+		httpx.Recover(logger),
+	)
+
 	srv := &http.Server{
-		Addr:              ":8081",
-		Handler:           mux,
+		Addr:              cfg.HTTPAddr,
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
 	go func() {
-		logger.Info("wallet service listening", "addr", srv.Addr)
+		logger.Info("wallet service listening", "addr", srv.Addr, "env", cfg.Env)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Error("server failed", "err", err)
 			os.Exit(1)
@@ -81,7 +92,7 @@ func main() {
 
 	shutdownCtx, cancel := context.WithTimeout(
 		context.Background(),
-		10*time.Second,
+		cfg.ShutdownTimeout,
 	)
 	defer cancel()
 

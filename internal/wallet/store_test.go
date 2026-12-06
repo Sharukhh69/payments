@@ -23,7 +23,7 @@ func setupTestStore(t *testing.T) *wallet.Store {
 	}
 
 	ctx := context.Background()
-	pool, err := postgres.NewPool(ctx, dsn)
+	pool, err := postgres.NewPool(ctx, dsn, 10)
 	if err != nil {
 		t.Fatalf("NewPool: %v", err)
 	}

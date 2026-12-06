@@ -1,6 +1,6 @@
 param(
     [Parameter(Position = 0, Mandatory = $true)]
-    [ValidateSet("migrate-up", "migrate-down", "migrate-version", "migrate-new", "sqlc", "test", "run")]
+    [ValidateSet("migrate-up", "migrate-down", "migrate-version", "migrate-new", "sqlc", "test", "build", "run-wallet")]
     [string]$Task,
 
     [string]$Service = "wallet",
@@ -11,6 +11,8 @@ param(
 
 $ErrorActionPreference = "Stop"
 $MigrationsDir = "db/$Service/migrations"
+$Version = (git describe --tags --always --dirty 2>$null)
+if (-not $Version) { $Version = "dev" }
 
 switch ($Task) {
     "migrate-up" {
@@ -39,8 +41,12 @@ switch ($Task) {
         $env:WALLET_TEST_DATABASE_URL = $TestDbUrl
         go test -v ./...
     }
-    "run" {
+    "build" {
+        New-Item -ItemType Directory -Force -Path bin | Out-Null
+        go build -ldflags "-X main.version=$Version" -o "bin/$Service.exe" "./cmd/$Service"
+    }
+    "run-wallet" {
         $env:WALLET_DATABASE_URL = $DbUrl
-        go run ./cmd/wallet
+        go run -ldflags "-X main.version=$Version" ./cmd/wallet
     }
 }

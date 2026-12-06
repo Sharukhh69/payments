@@ -9,11 +9,12 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/sharukhh69/payment/internal/platform/apperr"
 	"github.com/sharukhh69/payment/internal/wallet/walletdb"
 )
 
 // ErrAccountNotFound is returned when a requested account does not exist.
-var ErrAccountNotFound = errors.New("account not found")
+var ErrAccountNotFound = fmt.Errorf("account %w", apperr.ErrNotFound)
 
 // Store wraps walletdb.Queries and manages database transactions for the wallet domain.
 type Store struct {
