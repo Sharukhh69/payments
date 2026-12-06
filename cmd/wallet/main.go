@@ -13,6 +13,7 @@ import (
 	"github.com/sharukhh69/payment/internal/platform/httpx"
 	"github.com/sharukhh69/payment/internal/platform/logging"
 	"github.com/sharukhh69/payment/internal/platform/postgres"
+	"github.com/sharukhh69/payment/internal/wallet"
 )
 
 var version = "dev"
@@ -62,6 +63,10 @@ func main() {
 
 		_ = httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 	})
+
+	store := wallet.NewStore(pool)
+	svc := wallet.NewService(store)
+	wallet.NewHandler(svc).RegisterRoutes(mux)
 
 	mux.HandleFunc("/", httpx.NotFound)
 

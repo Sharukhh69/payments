@@ -39,6 +39,7 @@ func TestDepositHappyPath(t *testing.T) {
 	ownerID := uuid.New()
 
 	bankAcct, err := store.CreateAccount(ctx, walletdb.CreateAccountParams{
+		Kind:          wallet.KindSystem,
 		OwnerID:       nil,
 		Name:          "bank-clearing-" + uuid.NewString(),
 		Currency:      "USD",
@@ -49,6 +50,7 @@ func TestDepositHappyPath(t *testing.T) {
 	}
 
 	userAcct, err := store.CreateAccount(ctx, walletdb.CreateAccountParams{
+		Kind:          wallet.KindWallet,
 		OwnerID:       &ownerID,
 		Name:          "user-wallet",
 		Currency:      "USD",
@@ -136,6 +138,7 @@ func TestRejectsUnbalancedTransaction(t *testing.T) {
 
 	ownerID := uuid.New()
 	acct, err := store.CreateAccount(ctx, walletdb.CreateAccountParams{
+		Kind:          wallet.KindWallet,
 		OwnerID:       &ownerID,
 		Name:          "unbalanced-test",
 		Currency:      "USD",

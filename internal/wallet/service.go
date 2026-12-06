@@ -1,0 +1,228 @@
+package wallet
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"strconv"
+
+	"github.com/google/uuid"
+
+	"github.com/sharukhh69/payment/internal/platform/apperr"
+	"github.com/sharukhh69/payment/internal/wallet/walletdb"
+)
+
+const (
+	maxDepositAmount = int64(100_000_000)
+	defaultPageLimit = 20
+	maxPageLimit     = 100
+)
+
+// ErrWalletNotFound is returned when a wallet does not exist (or is a system account).
+var ErrWalletNotFound = fmt.Errorf("wallet %w", apperr.ErrNotFound)
+
+// Money represents a monetary amount in minor units (e.g. cents) and its ISO-4217 currency.
+type Money struct {
+	Amount   int64  `json:"amount"`
+	Currency string `json:"currency"`
+}
+
+// EntryPage holds a page of ledger entries and an optional cursor for the next page.
+type EntryPage struct {
+	Entries    []walletdb.Entry
+	NextCursor string
+}
+
+// Service implements wallet domain operations and validation.
+type Service struct {
+	store *Store
+}
+
+// NewService creates a new Service backed by store.
+func NewService(store *Store) *Service {
+	return &Service{store: store}
+}
+
+func isValidCurrency(c string) bool {
+	if len(c) != 3 {
+		return false
+	}
+	for i := range 3 {
+		if c[i] < 'A' || c[i] > 'Z' {
+			return false
+		}
+	}
+	return true
+}
+
+// CreateWallet creates a new user wallet for ownerIDStr and currency.
+func (s *Service) CreateWallet(ctx context.Context, ownerIDStr, currency string) (walletdb.Account, error) {
+	var ve apperr.ValidationError
+
+	ownerID, err := uuid.Parse(ownerIDStr)
+	if err != nil || ownerID == uuid.Nil {
+		ve.Add("owner_id", "must be a valid non-nil UUID")
+	}
+	if !isValidCurrency(currency) {
+		ve.Add("currency", "must be a 3-letter uppercase ISO currency code")
+	}
+	if err := ve.Err(); err != nil {
+		return walletdb.Account{}, err
+	}
+
+	if _, err := s.store.SystemAccount(ctx, "settlement", currency); err != nil {
+		if errors.Is(err, ErrAccountNotFound) {
+			ve.Add("currency", fmt.Sprintf("unsupported currency %q", currency))
+			return walletdb.Account{}, ve.Err()
+		}
+		return walletdb.Account{}, fmt.Errorf("lookup settlement account: %w", err)
+	}
+
+	acct, err := s.store.CreateAccount(ctx, walletdb.CreateAccountParams{
+		Kind:          KindWallet,
+		OwnerID:       &ownerID,
+		Name:          "wallet",
+		Currency:      currency,
+		NormalBalance: walletdb.EntryDirectionCredit,
+	})
+	if err != nil {
+		if errors.Is(err, ErrAccountExists) {
+			return walletdb.Account{}, fmt.Errorf("wallet already exists for owner and currency: %w", apperr.ErrConflict)
+		}
+		return walletdb.Account{}, err
+	}
+
+	return acct, nil
+}
+
+// Wallet fetches a wallet by ID, hiding system accounts as ErrWalletNotFound.
+func (s *Service) Wallet(ctx context.Context, id uuid.UUID) (walletdb.Account, error) {
+	acct, err := s.store.GetAccount(ctx, id)
+	if err != nil {
+		if errors.Is(err, ErrAccountNotFound) {
+			return walletdb.Account{}, ErrWalletNotFound
+		}
+		return walletdb.Account{}, err
+	}
+	if acct.Kind != KindWallet {
+		return walletdb.Account{}, ErrWalletNotFound
+	}
+	return acct, nil
+}
+
+// Balance returns the current derived balance for a wallet.
+func (s *Service) Balance(ctx context.Context, id uuid.UUID) (walletdb.AccountBalance, error) {
+	if _, err := s.Wallet(ctx, id); err != nil {
+		return walletdb.AccountBalance{}, err
+	}
+	bal, err := s.store.GetAccountBalance(ctx, id)
+	if err != nil {
+		if errors.Is(err, ErrAccountNotFound) {
+			return walletdb.AccountBalance{}, ErrWalletNotFound
+		}
+		return walletdb.AccountBalance{}, err
+	}
+	return bal, nil
+}
+
+// Deposit atomically credits a wallet and debits the currency's settlement account.
+func (s *Service) Deposit(ctx context.Context, walletID uuid.UUID, amount Money) (PostedTransaction, error) {
+	var ve apperr.ValidationError
+
+	if amount.Amount <= 0 || amount.Amount > maxDepositAmount {
+		ve.Add("amount", fmt.Sprintf("must be between 1 and %d", maxDepositAmount))
+	}
+	if !isValidCurrency(amount.Currency) {
+		ve.Add("currency", "must be a 3-letter uppercase ISO currency code")
+	}
+	if err := ve.Err(); err != nil {
+		return PostedTransaction{}, err
+	}
+
+	w, err := s.Wallet(ctx, walletID)
+	if err != nil {
+		return PostedTransaction{}, err
+	}
+
+	if amount.Currency != w.Currency {
+		ve.Add("currency", fmt.Sprintf("must match wallet currency %s", w.Currency))
+		return PostedTransaction{}, ve.Err()
+	}
+
+	settlement, err := s.store.SystemAccount(ctx, "settlement", w.Currency)
+	if err != nil {
+		return PostedTransaction{}, fmt.Errorf("lookup settlement account: %w", err)
+	}
+
+	return s.store.PostTransaction(ctx, PostTransactionParams{
+		Description: fmt.Sprintf("deposit to wallet %s", w.ID),
+		Entries: []EntryInput{
+			{
+				AccountID: settlement.ID,
+				Direction: walletdb.EntryDirectionDebit,
+				Amount:    amount.Amount,
+				Currency:  w.Currency,
+			},
+			{
+				AccountID: w.ID,
+				Direction: walletdb.EntryDirectionCredit,
+				Amount:    amount.Amount,
+				Currency:  w.Currency,
+			},
+		},
+	})
+}
+
+// Entries returns a keyset-paginated list of entries for a wallet.
+func (s *Service) Entries(ctx context.Context, walletID uuid.UUID, limit int, cursor string) (EntryPage, error) {
+	var ve apperr.ValidationError
+
+	if limit < 0 {
+		ve.Add("limit", "must be non-negative")
+	}
+	if limit == 0 {
+		limit = defaultPageLimit
+	} else if limit > maxPageLimit {
+		limit = maxPageLimit
+	}
+
+	var beforeID int64
+	if cursor != "" {
+		raw, err := base64.RawURLEncoding.DecodeString(cursor)
+		if err != nil {
+			ve.Add("cursor", "invalid cursor")
+		} else {
+			id, err := strconv.ParseInt(string(raw), 10, 64)
+			if err != nil || id <= 0 {
+				ve.Add("cursor", "invalid cursor")
+			} else {
+				beforeID = id
+			}
+		}
+	}
+	if err := ve.Err(); err != nil {
+		return EntryPage{}, err
+	}
+
+	if _, err := s.Wallet(ctx, walletID); err != nil {
+		return EntryPage{}, err
+	}
+
+	rows, err := s.store.ListEntriesByAccount(ctx, walletID, beforeID, int32(limit+1))
+	if err != nil {
+		return EntryPage{}, err
+	}
+
+	var nextCursor string
+	if len(rows) > limit {
+		rows = rows[:limit]
+		lastID := rows[limit-1].ID
+		nextCursor = base64.RawURLEncoding.EncodeToString([]byte(strconv.FormatInt(lastID, 10)))
+	}
+
+	return EntryPage{
+		Entries:    rows,
+		NextCursor: nextCursor,
+	}, nil
+}
