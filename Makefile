@@ -3,7 +3,7 @@ MIGRATIONS_DIR ?= db/$(SERVICE)/migrations
 DB_URL ?= postgres://payments:payments@localhost:5432/$(SERVICE)?sslmode=disable
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 
-.PHONY: migrate-up migrate-down migrate-version migrate-new sqlc test test-race build run-wallet
+.PHONY: migrate-up migrate-down migrate-version migrate-new sqlc keys test test-race build run-wallet run-auth
 
 migrate-up:
 	migrate -path $(MIGRATIONS_DIR) -database "$(DB_URL)" up
@@ -23,6 +23,9 @@ endif
 sqlc:
 	sqlc generate
 
+keys:
+	go run ./scripts/genkeys.go
+
 test:
 	go test -v ./...
 
@@ -34,3 +37,6 @@ build:
 
 run-wallet:
 	WALLET_DATABASE_URL="$(DB_URL)" go run -ldflags "-X main.version=$(VERSION)" ./cmd/wallet
+
+run-auth:
+	AUTH_DATABASE_URL="postgres://payments:payments@localhost:5432/auth?sslmode=disable" go run -ldflags "-X main.version=$(VERSION)" ./cmd/auth

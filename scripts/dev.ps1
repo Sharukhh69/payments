@@ -1,12 +1,13 @@
 param(
     [Parameter(Position = 0, Mandatory = $true)]
-    [ValidateSet("migrate-up", "migrate-down", "migrate-version", "migrate-new", "sqlc", "test", "test-race", "build", "run-wallet")]
+    [ValidateSet("migrate-up", "migrate-down", "migrate-version", "migrate-new", "sqlc", "keys", "test", "test-race", "build", "run-wallet", "run-auth")]
     [string]$Task,
 
     [string]$Service = "wallet",
     [string]$Name,
     [string]$DbUrl = "postgres://payments:payments@localhost:5432/$Service`?sslmode=disable",
-    [string]$TestDbUrl = "postgres://payments:payments@localhost:5432/$Service`?sslmode=disable"
+    [string]$WalletTestDbUrl = "postgres://payments:payments@localhost:5432/wallet`?sslmode=disable",
+    [string]$AuthTestDbUrl = "postgres://payments:payments@localhost:5432/auth`?sslmode=disable"
 )
 
 $ErrorActionPreference = "Stop"
@@ -37,12 +38,17 @@ switch ($Task) {
             docker run --rm -v "${PWD}:/src" -w /src sqlc/sqlc generate
         }
     }
+    "keys" {
+        go run ./scripts/genkeys.go
+    }
     "test" {
-        $env:WALLET_TEST_DATABASE_URL = $TestDbUrl
+        $env:WALLET_TEST_DATABASE_URL = $WalletTestDbUrl
+        $env:AUTH_TEST_DATABASE_URL = $AuthTestDbUrl
         go test -v ./...
     }
     "test-race" {
-        $env:WALLET_TEST_DATABASE_URL = $TestDbUrl
+        $env:WALLET_TEST_DATABASE_URL = $WalletTestDbUrl
+        $env:AUTH_TEST_DATABASE_URL = $AuthTestDbUrl
         go test -race -count=1 -v ./...
     }
     "build" {
@@ -52,5 +58,9 @@ switch ($Task) {
     "run-wallet" {
         $env:WALLET_DATABASE_URL = $DbUrl
         go run -ldflags "-X main.version=$Version" ./cmd/wallet
+    }
+    "run-auth" {
+        $env:AUTH_DATABASE_URL = "postgres://payments:payments@localhost:5432/auth?sslmode=disable"
+        go run -ldflags "-X main.version=$Version" ./cmd/auth
     }
 }

@@ -12,3 +12,6 @@ bin/
 
 # Environment files
 .env
+
+# Generated keys
+secrets/
