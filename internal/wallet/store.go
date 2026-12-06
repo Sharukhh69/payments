@@ -30,6 +30,7 @@ var (
 // Store wraps walletdb.Queries and manages database transactions for the wallet domain.
 type Store struct {
 	pool *pgxpool.Pool
+	tx   pgx.Tx
 	q    *walletdb.Queries
 }
 
@@ -41,9 +42,22 @@ func NewStore(pool *pgxpool.Pool) *Store {
 	}
 }
 
+// WithTx returns a Store bound to an existing pgx.Tx.
+func (s *Store) WithTx(tx pgx.Tx) *Store {
+	return &Store{
+		pool: s.pool,
+		tx:   tx,
+		q:    s.q.WithTx(tx),
+	}
+}
+
 // inTx runs fn inside a ReadCommitted database transaction with automatic retries
-// on Postgres serialization/deadlock errors (40001 / 40P01).
+// on Postgres serialization/deadlock errors (40001 / 40P01). When the Store is
+// already bound to a caller transaction via WithTx, fn runs directly on it.
 func (s *Store) inTx(ctx context.Context, fn func(q *walletdb.Queries) error) error {
+	if s.tx != nil {
+		return fn(s.q)
+	}
 	return postgres.Retry(ctx, func() error {
 		tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 		if err != nil {

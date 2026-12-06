@@ -1,25 +1,31 @@
 package wallet
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/sharukhh69/payment/internal/platform/apperr"
 	"github.com/sharukhh69/payment/internal/platform/httpx"
+	"github.com/sharukhh69/payment/internal/platform/idempotency"
 	"github.com/sharukhh69/payment/internal/wallet/walletdb"
 )
 
+const anonymousScope = "anonymous"
+
 // Handler exposes the wallet REST API over net/http.
 type Handler struct {
-	svc *Service
+	svc  *Service
+	idem *idempotency.Store
 }
 
 // NewHandler creates a new wallet HTTP handler.
-func NewHandler(svc *Service) *Handler {
-	return &Handler{svc: svc}
+func NewHandler(svc *Service, idem *idempotency.Store) *Handler {
+	return &Handler{svc: svc, idem: idem}
 }
 
 // RegisterRoutes registers all wallet v1 routes on mux.
@@ -158,21 +164,33 @@ func (h *Handler) deposit(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 
-	posted, err := h.svc.Deposit(r.Context(), id, Money{
-		Amount:   req.Amount,
-		Currency: req.Currency,
+	key, err := idempotency.NewKey(r, anonymousScope, req)
+	if err != nil {
+		return err
+	}
+
+	res, err := h.idem.Run(r.Context(), key, func(ctx context.Context, tx pgx.Tx) (idempotency.Response, error) {
+		posted, err := h.svc.WithTx(tx).Deposit(ctx, id, Money{
+			Amount:   req.Amount,
+			Currency: req.Currency,
+		})
+		if err != nil {
+			return idempotency.Response{}, err
+		}
+
+		return idempotency.JSON(http.StatusCreated, depositResponse{
+			TransactionID: posted.Transaction.ID,
+			WalletID:      id,
+			Amount:        req.Amount,
+			Currency:      req.Currency,
+			CreatedAt:     posted.Transaction.CreatedAt,
+		})
 	})
 	if err != nil {
 		return err
 	}
 
-	return httpx.WriteJSON(w, http.StatusCreated, depositResponse{
-		TransactionID: posted.Transaction.ID,
-		WalletID:      id,
-		Amount:        req.Amount,
-		Currency:      req.Currency,
-		CreatedAt:     posted.Transaction.CreatedAt,
-	})
+	return res.Write(w)
 }
 
 func (h *Handler) listEntries(w http.ResponseWriter, r *http.Request) error {
@@ -232,20 +250,32 @@ func (h *Handler) transfer(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 
-	posted, err := h.svc.Transfer(r.Context(), req.FromWalletID, req.ToWalletID, Money{
-		Amount:   req.Amount,
-		Currency: req.Currency,
+	key, err := idempotency.NewKey(r, anonymousScope, req)
+	if err != nil {
+		return err
+	}
+
+	res, err := h.idem.Run(r.Context(), key, func(ctx context.Context, tx pgx.Tx) (idempotency.Response, error) {
+		posted, err := h.svc.WithTx(tx).Transfer(ctx, req.FromWalletID, req.ToWalletID, Money{
+			Amount:   req.Amount,
+			Currency: req.Currency,
+		})
+		if err != nil {
+			return idempotency.Response{}, err
+		}
+
+		return idempotency.JSON(http.StatusCreated, transferResponse{
+			TransactionID: posted.Transaction.ID,
+			FromWalletID:  uuid.MustParse(req.FromWalletID),
+			ToWalletID:    uuid.MustParse(req.ToWalletID),
+			Amount:        req.Amount,
+			Currency:      req.Currency,
+			CreatedAt:     posted.Transaction.CreatedAt,
+		})
 	})
 	if err != nil {
 		return err
 	}
 
-	return httpx.WriteJSON(w, http.StatusCreated, transferResponse{
-		TransactionID: posted.Transaction.ID,
-		FromWalletID:  uuid.MustParse(req.FromWalletID),
-		ToWalletID:    uuid.MustParse(req.ToWalletID),
-		Amount:        req.Amount,
-		Currency:      req.Currency,
-		CreatedAt:     posted.Transaction.CreatedAt,
-	})
+	return res.Write(w)
 }

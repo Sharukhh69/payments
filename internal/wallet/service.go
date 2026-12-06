@@ -8,6 +8,7 @@ import (
 	"strconv"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/sharukhh69/payment/internal/platform/apperr"
 	"github.com/sharukhh69/payment/internal/wallet/walletdb"
@@ -42,6 +43,11 @@ type Service struct {
 // NewService creates a new Service backed by store.
 func NewService(store *Store) *Service {
 	return &Service{store: store}
+}
+
+// WithTx returns a Service whose Store is bound to tx.
+func (s *Service) WithTx(tx pgx.Tx) *Service {
+	return &Service{store: s.store.WithTx(tx)}
 }
 
 func isValidCurrency(c string) bool {
