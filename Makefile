@@ -3,7 +3,7 @@ MIGRATIONS_DIR ?= db/$(SERVICE)/migrations
 DB_URL ?= postgres://payments:payments@localhost:5432/$(SERVICE)?sslmode=disable
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 
-.PHONY: migrate-up migrate-down migrate-version migrate-new sqlc test build run-wallet
+.PHONY: migrate-up migrate-down migrate-version migrate-new sqlc test test-race build run-wallet
 
 migrate-up:
 	migrate -path $(MIGRATIONS_DIR) -database "$(DB_URL)" up
@@ -25,6 +25,9 @@ sqlc:
 
 test:
 	go test -v ./...
+
+test-race:
+	go test -race -count=1 -v ./...
 
 build:
 	go build -ldflags "-X main.version=$(VERSION)" -o bin/$(SERVICE) ./cmd/$(SERVICE)

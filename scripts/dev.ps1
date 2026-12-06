@@ -1,6 +1,6 @@
 param(
     [Parameter(Position = 0, Mandatory = $true)]
-    [ValidateSet("migrate-up", "migrate-down", "migrate-version", "migrate-new", "sqlc", "test", "build", "run-wallet")]
+    [ValidateSet("migrate-up", "migrate-down", "migrate-version", "migrate-new", "sqlc", "test", "test-race", "build", "run-wallet")]
     [string]$Task,
 
     [string]$Service = "wallet",
@@ -40,6 +40,10 @@ switch ($Task) {
     "test" {
         $env:WALLET_TEST_DATABASE_URL = $TestDbUrl
         go test -v ./...
+    }
+    "test-race" {
+        $env:WALLET_TEST_DATABASE_URL = $TestDbUrl
+        go test -race -count=1 -v ./...
     }
     "build" {
         New-Item -ItemType Directory -Force -Path bin | Out-Null

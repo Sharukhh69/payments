@@ -15,6 +15,21 @@ var (
 	ErrConflict = errors.New("conflict")
 )
 
+// RuleError represents a business rule violation on a syntactically valid request.
+type RuleError struct {
+	Code    string
+	Message string
+}
+
+// NewRule constructs a RuleError with a machine-readable code and message.
+func NewRule(code, message string) *RuleError {
+	return &RuleError{Code: code, Message: message}
+}
+
+func (r *RuleError) Error() string {
+	return r.Message
+}
+
 // FieldError describes a single validation failure on a named field.
 type FieldError struct {
 	Field   string `json:"field"`

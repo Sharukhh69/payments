@@ -264,3 +264,93 @@ func TestWalletHTTPEntriesPagination(t *testing.T) {
 		t.Fatalf("bad limit status = %d, want 422: %s", badLimitRec.Code, badLimitRec.Body.String())
 	}
 }
+
+func TestWalletHTTPTransfers(t *testing.T) {
+	h, _ := setupTestHTTP(t)
+
+	createWallet := func(currency string) string {
+		rec := doJSON(t, h, http.MethodPost, "/v1/wallets", `{"owner_id":"`+uuid.NewString()+`","currency":"`+currency+`"}`)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create wallet: %d %s", rec.Code, rec.Body.String())
+		}
+		var out struct {
+			ID string `json:"id"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return out.ID
+	}
+
+	fromID := createWallet("USD")
+	toID := createWallet("USD")
+	eurID := createWallet("EUR")
+
+	if rec := doJSON(t, h, http.MethodPost, "/v1/wallets/"+fromID+"/deposits", `{"amount":1000,"currency":"USD"}`); rec.Code != http.StatusCreated {
+		t.Fatalf("seed deposit: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Happy path transfer -> 201
+	rec := doJSON(t, h, http.MethodPost, "/v1/transfers", `{"from_wallet_id":"`+fromID+`","to_wallet_id":"`+toID+`","amount":400,"currency":"USD"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("transfer status = %d, want 201: %s", rec.Code, rec.Body.String())
+	}
+	var trResp struct {
+		TransactionID string `json:"transaction_id"`
+		FromWalletID  string `json:"from_wallet_id"`
+		ToWalletID    string `json:"to_wallet_id"`
+		Amount        int64  `json:"amount"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &trResp)
+	if trResp.TransactionID == "" || trResp.FromWalletID != fromID || trResp.ToWalletID != toID || trResp.Amount != 400 {
+		t.Fatalf("unexpected transfer response: %+v", trResp)
+	}
+
+	cases := []struct {
+		name       string
+		body       string
+		wantStatus int
+		wantCode   string
+	}{
+		{
+			name:       "insufficient funds returns 422 insufficient_funds",
+			body:       `{"from_wallet_id":"` + fromID + `","to_wallet_id":"` + toID + `","amount":700,"currency":"USD"}`,
+			wantStatus: http.StatusUnprocessableEntity,
+			wantCode:   "insufficient_funds",
+		},
+		{
+			name:       "same wallet returns 422",
+			body:       `{"from_wallet_id":"` + fromID + `","to_wallet_id":"` + fromID + `","amount":100,"currency":"USD"}`,
+			wantStatus: http.StatusUnprocessableEntity,
+			wantCode:   "validation_error",
+		},
+		{
+			name:       "currency mismatch returns 422",
+			body:       `{"from_wallet_id":"` + fromID + `","to_wallet_id":"` + eurID + `","amount":100,"currency":"USD"}`,
+			wantStatus: http.StatusUnprocessableEntity,
+			wantCode:   "validation_error",
+		},
+		{
+			name:       "missing wallet returns 404",
+			body:       `{"from_wallet_id":"` + fromID + `","to_wallet_id":"` + uuid.NewString() + `","amount":100,"currency":"USD"}`,
+			wantStatus: http.StatusNotFound,
+			wantCode:   "not_found",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := doJSON(t, h, http.MethodPost, "/v1/transfers", tc.body)
+			if r.Code != tc.wantStatus {
+				t.Fatalf("status = %d, want %d: %s", r.Code, tc.wantStatus, r.Body.String())
+			}
+			var errEnv struct {
+				Error struct {
+					Code string `json:"code"`
+				} `json:"error"`
+			}
+			_ = json.Unmarshal(r.Body.Bytes(), &errEnv)
+			if errEnv.Error.Code != tc.wantCode {
+				t.Errorf("error code = %q, want %q", errEnv.Error.Code, tc.wantCode)
+			}
+		})
+	}
+}

@@ -23,3 +23,6 @@ WHERE kind = 'system' AND name = $1 AND currency = $2;
 SELECT account_id, name, currency, balance
 FROM account_balances
 WHERE account_id = $1;
+
+-- name: LockAccount :one
+SELECT id FROM accounts WHERE id = $1 FOR UPDATE;

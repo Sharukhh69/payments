@@ -226,3 +226,45 @@ func (s *Service) Entries(ctx context.Context, walletID uuid.UUID, limit int, cu
 		NextCursor: nextCursor,
 	}, nil
 }
+
+// Transfer atomically moves money between two distinct wallets of the same currency.
+func (s *Service) Transfer(ctx context.Context, fromIDStr, toIDStr string, amount Money) (PostedTransaction, error) {
+	var ve apperr.ValidationError
+
+	fromID, err := uuid.Parse(fromIDStr)
+	if err != nil || fromID == uuid.Nil {
+		ve.Add("from_wallet_id", "must be a valid non-nil UUID")
+	}
+	toID, err := uuid.Parse(toIDStr)
+	if err != nil || toID == uuid.Nil {
+		ve.Add("to_wallet_id", "must be a valid non-nil UUID")
+	}
+	if fromID != uuid.Nil && toID != uuid.Nil && fromID == toID {
+		ve.Add("to_wallet_id", "must be different from from_wallet_id")
+	}
+	if amount.Amount <= 0 || amount.Amount > maxDepositAmount {
+		ve.Add("amount", fmt.Sprintf("must be between 1 and %d", maxDepositAmount))
+	}
+	if !isValidCurrency(amount.Currency) {
+		ve.Add("currency", "must be a 3-letter uppercase ISO currency code")
+	}
+	if err := ve.Err(); err != nil {
+		return PostedTransaction{}, err
+	}
+
+	fromWallet, err := s.Wallet(ctx, fromID)
+	if err != nil {
+		return PostedTransaction{}, err
+	}
+	toWallet, err := s.Wallet(ctx, toID)
+	if err != nil {
+		return PostedTransaction{}, err
+	}
+
+	if fromWallet.Currency != amount.Currency || toWallet.Currency != amount.Currency {
+		ve.Add("currency", "currency must match both wallets")
+		return PostedTransaction{}, ve.Err()
+	}
+
+	return s.store.Transfer(ctx, fromID, toID, amount.Amount, amount.Currency)
+}
