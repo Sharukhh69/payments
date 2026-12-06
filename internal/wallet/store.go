@@ -1,0 +1,91 @@
+package wallet
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/sharukhh69/payment/internal/wallet/walletdb"
+)
+
+// ErrAccountNotFound is returned when a requested account does not exist.
+var ErrAccountNotFound = errors.New("account not found")
+
+// Store wraps walletdb.Queries and manages database transactions for the wallet domain.
+type Store struct {
+	pool *pgxpool.Pool
+	q    *walletdb.Queries
+}
+
+// NewStore creates a new Store backed by the given pgxpool.Pool.
+func NewStore(pool *pgxpool.Pool) *Store {
+	return &Store{
+		pool: pool,
+		q:    walletdb.New(pool),
+	}
+}
+
+// inTx runs fn inside a database transaction, rolling back on error or panic
+// and committing when fn returns nil.
+func (s *Store) inTx(ctx context.Context, fn func(q *walletdb.Queries) error) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin tx: %w", err)
+	}
+	defer tx.Rollback(ctx)
+
+	if err := fn(s.q.WithTx(tx)); err != nil {
+		return err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit tx: %w", err)
+	}
+	return nil
+}
+
+// CreateAccount creates a new ledger account.
+func (s *Store) CreateAccount(ctx context.Context, params walletdb.CreateAccountParams) (walletdb.Account, error) {
+	acct, err := s.q.CreateAccount(ctx, params)
+	if err != nil {
+		return walletdb.Account{}, fmt.Errorf("create account: %w", err)
+	}
+	return acct, nil
+}
+
+// GetAccount fetches an account by ID, returning ErrAccountNotFound if it does not exist.
+func (s *Store) GetAccount(ctx context.Context, id uuid.UUID) (walletdb.Account, error) {
+	acct, err := s.q.GetAccount(ctx, id)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return walletdb.Account{}, ErrAccountNotFound
+		}
+		return walletdb.Account{}, fmt.Errorf("get account: %w", err)
+	}
+	return acct, nil
+}
+
+// ListAccountsByOwner returns all accounts belonging to ownerID.
+func (s *Store) ListAccountsByOwner(ctx context.Context, ownerID uuid.UUID) ([]walletdb.Account, error) {
+	accts, err := s.q.ListAccountsByOwner(ctx, &ownerID)
+	if err != nil {
+		return nil, fmt.Errorf("list accounts by owner: %w", err)
+	}
+	return accts, nil
+}
+
+// GetAccountBalance returns the derived balance for an account, or ErrAccountNotFound if missing.
+func (s *Store) GetAccountBalance(ctx context.Context, accountID uuid.UUID) (walletdb.AccountBalance, error) {
+	bal, err := s.q.GetAccountBalance(ctx, accountID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return walletdb.AccountBalance{}, ErrAccountNotFound
+		}
+		return walletdb.AccountBalance{}, fmt.Errorf("get account balance: %w", err)
+	}
+	return bal, nil
+}
