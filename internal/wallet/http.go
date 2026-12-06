@@ -1,0 +1,210 @@
+package wallet
+
+import (
+	"fmt"
+	"net/http"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/sharukhh69/payment/internal/platform/apperr"
+	"github.com/sharukhh69/payment/internal/platform/httpx"
+	"github.com/sharukhh69/payment/internal/wallet/walletdb"
+)
+
+// Handler exposes the wallet REST API over net/http.
+type Handler struct {
+	svc *Service
+}
+
+// NewHandler creates a new wallet HTTP handler.
+func NewHandler(svc *Service) *Handler {
+	return &Handler{svc: svc}
+}
+
+// RegisterRoutes registers all wallet v1 routes on mux.
+func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
+	mux.Handle("POST /v1/wallets", httpx.HandlerFunc(h.createWallet))
+	mux.Handle("GET /v1/wallets/{id}", httpx.HandlerFunc(h.getWallet))
+	mux.Handle("GET /v1/wallets/{id}/balance", httpx.HandlerFunc(h.getBalance))
+	mux.Handle("POST /v1/wallets/{id}/deposits", httpx.HandlerFunc(h.deposit))
+	mux.Handle("GET /v1/wallets/{id}/entries", httpx.HandlerFunc(h.listEntries))
+}
+
+type createWalletRequest struct {
+	OwnerID  string `json:"owner_id"`
+	Currency string `json:"currency"`
+}
+
+type walletResponse struct {
+	ID        uuid.UUID `json:"id"`
+	OwnerID   uuid.UUID `json:"owner_id"`
+	Currency  string    `json:"currency"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func toWalletResponse(a walletdb.Account) walletResponse {
+	var ownerID uuid.UUID
+	if a.OwnerID != nil {
+		ownerID = *a.OwnerID
+	}
+	return walletResponse{
+		ID:        a.ID,
+		OwnerID:   ownerID,
+		Currency:  a.Currency,
+		CreatedAt: a.CreatedAt,
+	}
+}
+
+type balanceResponse struct {
+	WalletID uuid.UUID `json:"wallet_id"`
+	Currency string    `json:"currency"`
+	Balance  int64     `json:"balance"`
+}
+
+type depositRequest struct {
+	Amount   int64  `json:"amount"`
+	Currency string `json:"currency"`
+}
+
+type depositResponse struct {
+	TransactionID uuid.UUID `json:"transaction_id"`
+	WalletID      uuid.UUID `json:"wallet_id"`
+	Amount        int64     `json:"amount"`
+	Currency      string    `json:"currency"`
+	CreatedAt     time.Time `json:"created_at"`
+}
+
+type entryResponse struct {
+	ID            int64     `json:"id"`
+	TransactionID uuid.UUID `json:"transaction_id"`
+	Direction     string    `json:"direction"`
+	Amount        int64     `json:"amount"`
+	Currency      string    `json:"currency"`
+	CreatedAt     time.Time `json:"created_at"`
+}
+
+type entriesPageResponse struct {
+	Entries    []entryResponse `json:"entries"`
+	NextCursor string          `json:"next_cursor,omitempty"`
+}
+
+func parseWalletID(r *http.Request) (uuid.UUID, error) {
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		var ve apperr.ValidationError
+		ve.Add("id", "must be a valid UUID")
+		return uuid.Nil, ve.Err()
+	}
+	return id, nil
+}
+
+func (h *Handler) createWallet(w http.ResponseWriter, r *http.Request) error {
+	var req createWalletRequest
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		return err
+	}
+
+	acct, err := h.svc.CreateWallet(r.Context(), req.OwnerID, req.Currency)
+	if err != nil {
+		return err
+	}
+
+	w.Header().Set("Location", fmt.Sprintf("/v1/wallets/%s", acct.ID))
+	return httpx.WriteJSON(w, http.StatusCreated, toWalletResponse(acct))
+}
+
+func (h *Handler) getWallet(w http.ResponseWriter, r *http.Request) error {
+	id, err := parseWalletID(r)
+	if err != nil {
+		return err
+	}
+
+	acct, err := h.svc.Wallet(r.Context(), id)
+	if err != nil {
+		return err
+	}
+
+	return httpx.WriteJSON(w, http.StatusOK, toWalletResponse(acct))
+}
+
+func (h *Handler) getBalance(w http.ResponseWriter, r *http.Request) error {
+	id, err := parseWalletID(r)
+	if err != nil {
+		return err
+	}
+
+	bal, err := h.svc.Balance(r.Context(), id)
+	if err != nil {
+		return err
+	}
+
+	return httpx.WriteJSON(w, http.StatusOK, balanceResponse{
+		WalletID: bal.AccountID,
+		Currency: bal.Currency,
+		Balance:  bal.Balance,
+	})
+}
+
+func (h *Handler) deposit(w http.ResponseWriter, r *http.Request) error {
+	id, err := parseWalletID(r)
+	if err != nil {
+		return err
+	}
+
+	var req depositRequest
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		return err
+	}
+
+	posted, err := h.svc.Deposit(r.Context(), id, Money{
+		Amount:   req.Amount,
+		Currency: req.Currency,
+	})
+	if err != nil {
+		return err
+	}
+
+	return httpx.WriteJSON(w, http.StatusCreated, depositResponse{
+		TransactionID: posted.Transaction.ID,
+		WalletID:      id,
+		Amount:        req.Amount,
+		Currency:      req.Currency,
+		CreatedAt:     posted.Transaction.CreatedAt,
+	})
+}
+
+func (h *Handler) listEntries(w http.ResponseWriter, r *http.Request) error {
+	id, err := parseWalletID(r)
+	if err != nil {
+		return err
+	}
+
+	limit, err := httpx.QueryInt(r, "limit", 0)
+	if err != nil {
+		return err
+	}
+	cursor := r.URL.Query().Get("cursor")
+
+	page, err := h.svc.Entries(r.Context(), id, limit, cursor)
+	if err != nil {
+		return err
+	}
+
+	items := make([]entryResponse, len(page.Entries))
+	for i, e := range page.Entries {
+		items[i] = entryResponse{
+			ID:            e.ID,
+			TransactionID: e.TransactionID,
+			Direction:     string(e.Direction),
+			Amount:        e.Amount,
+			Currency:      e.Currency,
+			CreatedAt:     e.CreatedAt,
+		}
+	}
+
+	return httpx.WriteJSON(w, http.StatusOK, entriesPageResponse{
+		Entries:    items,
+		NextCursor: page.NextCursor,
+	})
+}

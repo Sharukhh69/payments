@@ -7,14 +7,24 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/sharukhh69/payment/internal/platform/apperr"
 	"github.com/sharukhh69/payment/internal/wallet/walletdb"
 )
 
-// ErrAccountNotFound is returned when a requested account does not exist.
-var ErrAccountNotFound = fmt.Errorf("account %w", apperr.ErrNotFound)
+const (
+	KindWallet = walletdb.AccountKindWallet
+	KindSystem = walletdb.AccountKindSystem
+)
+
+var (
+	// ErrAccountNotFound is returned when a requested account does not exist.
+	ErrAccountNotFound = fmt.Errorf("account %w", apperr.ErrNotFound)
+	// ErrAccountExists is returned when creating an account violates a uniqueness constraint.
+	ErrAccountExists = fmt.Errorf("account already exists: %w", apperr.ErrConflict)
+)
 
 // Store wraps walletdb.Queries and manages database transactions for the wallet domain.
 type Store struct {
@@ -53,7 +63,26 @@ func (s *Store) inTx(ctx context.Context, fn func(q *walletdb.Queries) error) er
 func (s *Store) CreateAccount(ctx context.Context, params walletdb.CreateAccountParams) (walletdb.Account, error) {
 	acct, err := s.q.CreateAccount(ctx, params)
 	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return walletdb.Account{}, ErrAccountExists
+		}
 		return walletdb.Account{}, fmt.Errorf("create account: %w", err)
+	}
+	return acct, nil
+}
+
+// SystemAccount fetches a system account by name and currency, returning ErrAccountNotFound if missing.
+func (s *Store) SystemAccount(ctx context.Context, name, currency string) (walletdb.Account, error) {
+	acct, err := s.q.GetSystemAccount(ctx, walletdb.GetSystemAccountParams{
+		Name:     name,
+		Currency: currency,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return walletdb.Account{}, ErrAccountNotFound
+		}
+		return walletdb.Account{}, fmt.Errorf("get system account: %w", err)
 	}
 	return acct, nil
 }
