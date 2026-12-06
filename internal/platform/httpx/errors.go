@@ -59,6 +59,9 @@ func Error(w http.ResponseWriter, r *http.Request, err error) {
 		writeErrorEnvelope(w, r, http.StatusUnprocessableEntity, "validation_error", "validation failed", valErr.Fields())
 	case errors.As(err, &ruleErr):
 		writeErrorEnvelope(w, r, http.StatusUnprocessableEntity, ruleErr.Code, ruleErr.Message, nil)
+	case errors.Is(err, apperr.ErrUnauthenticated):
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		writeErrorEnvelope(w, r, http.StatusUnauthorized, "unauthenticated", "authentication required", nil)
 	case errors.Is(err, apperr.ErrNotFound):
 		writeErrorEnvelope(w, r, http.StatusNotFound, "not_found", "resource not found", nil)
 	case errors.Is(err, apperr.ErrConflict):

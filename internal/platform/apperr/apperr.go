@@ -13,6 +13,8 @@ var (
 	ErrNotFound = errors.New("not found")
 	// ErrConflict indicates a state or uniqueness conflict.
 	ErrConflict = errors.New("conflict")
+	// ErrUnauthenticated indicates missing or invalid authentication credentials.
+	ErrUnauthenticated = errors.New("unauthenticated")
 )
 
 // RuleError represents a business rule violation on a syntactically valid request.
