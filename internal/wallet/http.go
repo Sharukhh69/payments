@@ -29,6 +29,7 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /v1/wallets/{id}/balance", httpx.HandlerFunc(h.getBalance))
 	mux.Handle("POST /v1/wallets/{id}/deposits", httpx.HandlerFunc(h.deposit))
 	mux.Handle("GET /v1/wallets/{id}/entries", httpx.HandlerFunc(h.listEntries))
+	mux.Handle("POST /v1/transfers", httpx.HandlerFunc(h.transfer))
 }
 
 type createWalletRequest struct {
@@ -206,5 +207,45 @@ func (h *Handler) listEntries(w http.ResponseWriter, r *http.Request) error {
 	return httpx.WriteJSON(w, http.StatusOK, entriesPageResponse{
 		Entries:    items,
 		NextCursor: page.NextCursor,
+	})
+}
+
+type transferRequest struct {
+	FromWalletID string `json:"from_wallet_id"`
+	ToWalletID   string `json:"to_wallet_id"`
+	Amount       int64  `json:"amount"`
+	Currency     string `json:"currency"`
+}
+
+type transferResponse struct {
+	TransactionID uuid.UUID `json:"transaction_id"`
+	FromWalletID  uuid.UUID `json:"from_wallet_id"`
+	ToWalletID    uuid.UUID `json:"to_wallet_id"`
+	Amount        int64     `json:"amount"`
+	Currency      string    `json:"currency"`
+	CreatedAt     time.Time `json:"created_at"`
+}
+
+func (h *Handler) transfer(w http.ResponseWriter, r *http.Request) error {
+	var req transferRequest
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		return err
+	}
+
+	posted, err := h.svc.Transfer(r.Context(), req.FromWalletID, req.ToWalletID, Money{
+		Amount:   req.Amount,
+		Currency: req.Currency,
+	})
+	if err != nil {
+		return err
+	}
+
+	return httpx.WriteJSON(w, http.StatusCreated, transferResponse{
+		TransactionID: posted.Transaction.ID,
+		FromWalletID:  uuid.MustParse(req.FromWalletID),
+		ToWalletID:    uuid.MustParse(req.ToWalletID),
+		Amount:        req.Amount,
+		Currency:      req.Currency,
+		CreatedAt:     posted.Transaction.CreatedAt,
 	})
 }

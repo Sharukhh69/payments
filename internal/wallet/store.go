@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/sharukhh69/payment/internal/platform/apperr"
+	"github.com/sharukhh69/payment/internal/platform/postgres"
 	"github.com/sharukhh69/payment/internal/wallet/walletdb"
 )
 
@@ -40,23 +41,25 @@ func NewStore(pool *pgxpool.Pool) *Store {
 	}
 }
 
-// inTx runs fn inside a database transaction, rolling back on error or panic
-// and committing when fn returns nil.
+// inTx runs fn inside a ReadCommitted database transaction with automatic retries
+// on Postgres serialization/deadlock errors (40001 / 40P01).
 func (s *Store) inTx(ctx context.Context, fn func(q *walletdb.Queries) error) error {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return fmt.Errorf("begin tx: %w", err)
-	}
-	defer tx.Rollback(ctx)
+	return postgres.Retry(ctx, func() error {
+		tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+		if err != nil {
+			return fmt.Errorf("begin tx: %w", err)
+		}
+		defer tx.Rollback(ctx)
 
-	if err := fn(s.q.WithTx(tx)); err != nil {
-		return err
-	}
+		if err := fn(s.q.WithTx(tx)); err != nil {
+			return err
+		}
 
-	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit tx: %w", err)
-	}
-	return nil
+		if err := tx.Commit(ctx); err != nil {
+			return fmt.Errorf("commit tx: %w", err)
+		}
+		return nil
+	})
 }
 
 // CreateAccount creates a new ledger account.

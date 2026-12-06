@@ -37,37 +37,42 @@ func (s *Store) PostTransaction(ctx context.Context, params PostTransactionParam
 	var result PostedTransaction
 
 	err := s.inTx(ctx, func(q *walletdb.Queries) error {
-		txRow, err := q.CreateTransaction(ctx, params.Description)
-		if err != nil {
-			return fmt.Errorf("create transaction: %w", err)
-		}
-
-		entries := make([]walletdb.Entry, 0, len(params.Entries))
-		for _, in := range params.Entries {
-			entry, err := q.CreateEntry(ctx, walletdb.CreateEntryParams{
-				TransactionID: txRow.ID,
-				AccountID:     in.AccountID,
-				Direction:     in.Direction,
-				Amount:        in.Amount,
-				Currency:      in.Currency,
-			})
-			if err != nil {
-				return fmt.Errorf("create entry: %w", err)
-			}
-			entries = append(entries, entry)
-		}
-
-		result = PostedTransaction{
-			Transaction: txRow,
-			Entries:     entries,
-		}
-		return nil
+		var err error
+		result, err = insertTransaction(ctx, q, params)
+		return err
 	})
 	if err != nil {
 		return PostedTransaction{}, err
 	}
 
 	return result, nil
+}
+
+func insertTransaction(ctx context.Context, q *walletdb.Queries, params PostTransactionParams) (PostedTransaction, error) {
+	txRow, err := q.CreateTransaction(ctx, params.Description)
+	if err != nil {
+		return PostedTransaction{}, fmt.Errorf("create transaction: %w", err)
+	}
+
+	entries := make([]walletdb.Entry, 0, len(params.Entries))
+	for _, in := range params.Entries {
+		entry, err := q.CreateEntry(ctx, walletdb.CreateEntryParams{
+			TransactionID: txRow.ID,
+			AccountID:     in.AccountID,
+			Direction:     in.Direction,
+			Amount:        in.Amount,
+			Currency:      in.Currency,
+		})
+		if err != nil {
+			return PostedTransaction{}, fmt.Errorf("create entry: %w", err)
+		}
+		entries = append(entries, entry)
+	}
+
+	return PostedTransaction{
+		Transaction: txRow,
+		Entries:     entries,
+	}, nil
 }
 
 // ListEntriesByAccount returns keyset-paginated entries for an account ordered newest-first.

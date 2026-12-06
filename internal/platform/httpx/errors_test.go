@@ -56,6 +56,12 @@ func TestErrorMapping(t *testing.T) {
 			wantFields: 2,
 		},
 		{
+			name:       "rule error",
+			err:        fmt.Errorf("transfer: %w", apperr.NewRule("insufficient_funds", "insufficient funds")),
+			wantStatus: http.StatusUnprocessableEntity,
+			wantCode:   "insufficient_funds",
+		},
+		{
 			name:       "max bytes error",
 			err:        &http.MaxBytesError{Limit: 1024},
 			wantStatus: http.StatusRequestEntityTooLarge,
