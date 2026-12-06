@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/sharukhh69/payment/internal/platform/httpx"
+	"github.com/sharukhh69/payment/internal/platform/idempotency"
 	"github.com/sharukhh69/payment/internal/platform/logging"
 	"github.com/sharukhh69/payment/internal/platform/postgres"
 	"github.com/sharukhh69/payment/internal/wallet"
@@ -37,9 +38,10 @@ func setupTestHTTP(t *testing.T) (http.Handler, *wallet.Store) {
 
 	store := wallet.NewStore(pool)
 	svc := wallet.NewService(store)
+	idemStore := idempotency.NewStore(pool, nil)
 
 	mux := http.NewServeMux()
-	wallet.NewHandler(svc).RegisterRoutes(mux)
+	wallet.NewHandler(svc, idemStore).RegisterRoutes(mux)
 	mux.HandleFunc("/", httpx.NotFound)
 
 	logger := logging.New(logging.Options{
@@ -53,7 +55,7 @@ func setupTestHTTP(t *testing.T) (http.Handler, *wallet.Store) {
 	return handler, store
 }
 
-func doJSON(t *testing.T, h http.Handler, method, target, body string) *httptest.ResponseRecorder {
+func doJSON(t *testing.T, h http.Handler, method, target, body string, headers ...string) *httptest.ResponseRecorder {
 	t.Helper()
 	var reader io.Reader
 	if body != "" {
@@ -62,6 +64,16 @@ func doJSON(t *testing.T, h http.Handler, method, target, body string) *httptest
 	req := httptest.NewRequest(method, target, reader)
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	if method == http.MethodPost && (strings.HasSuffix(target, "/deposits") || target == "/v1/transfers") {
+		req.Header.Set("Idempotency-Key", uuid.NewString())
+	}
+	for i := 0; i+1 < len(headers); i += 2 {
+		if headers[i+1] == "" {
+			req.Header.Del(headers[i])
+		} else {
+			req.Header.Set(headers[i], headers[i+1])
+		}
 	}
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -352,5 +364,78 @@ func TestWalletHTTPTransfers(t *testing.T) {
 				t.Errorf("error code = %q, want %q", errEnv.Error.Code, tc.wantCode)
 			}
 		})
+	}
+}
+
+func TestTransferRetryStorm(t *testing.T) {
+	h, _ := setupTestHTTP(t)
+
+	createWallet := func() string {
+		rec := doJSON(t, h, http.MethodPost, "/v1/wallets", `{"owner_id":"`+uuid.NewString()+`","currency":"USD"}`)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create wallet: %d %s", rec.Code, rec.Body.String())
+		}
+		var out struct {
+			ID string `json:"id"`
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		return out.ID
+	}
+
+	fromID := createWallet()
+	toID := createWallet()
+
+	if rec := doJSON(t, h, http.MethodPost, "/v1/wallets/"+fromID+"/deposits", `{"amount":10000,"currency":"USD"}`); rec.Code != http.StatusCreated {
+		t.Fatalf("seed deposit: %d %s", rec.Code, rec.Body.String())
+	}
+
+	idemKey := "storm-" + uuid.NewString()
+	body := `{"from_wallet_id":"` + fromID + `","to_wallet_id":"` + toID + `","amount":2500,"currency":"USD"}`
+
+	var createdFresh, replayed, inProgress, unexpected int32
+	var mu = make(chan struct{}, 1)
+	mu <- struct{}{}
+
+	concurrently(20, func(_ int) {
+		rec := doJSON(t, h, http.MethodPost, "/v1/transfers", body, "Idempotency-Key", idemKey)
+		<-mu
+		switch {
+		case rec.Code == http.StatusCreated && rec.Header().Get("Idempotent-Replayed") == "":
+			createdFresh++
+		case rec.Code == http.StatusCreated && rec.Header().Get("Idempotent-Replayed") == "true":
+			replayed++
+		case rec.Code == http.StatusConflict:
+			inProgress++
+		default:
+			unexpected++
+			t.Errorf("unexpected response: status=%d replayed=%q body=%s", rec.Code, rec.Header().Get("Idempotent-Replayed"), rec.Body.String())
+		}
+		mu <- struct{}{}
+	})
+
+	if createdFresh != 1 {
+		t.Fatalf("createdFresh = %d, want 1 (replayed=%d, inProgress=%d, unexpected=%d)", createdFresh, replayed, inProgress, unexpected)
+	}
+	if createdFresh+replayed+inProgress != 20 {
+		t.Fatalf("total responses = %d, want 20", createdFresh+replayed+inProgress)
+	}
+
+	// Verify money moved exactly once: fromID = 7500, toID = 2500.
+	fromBalRec := doJSON(t, h, http.MethodGet, "/v1/wallets/"+fromID+"/balance", "")
+	var fromBal struct {
+		Balance int64 `json:"balance"`
+	}
+	_ = json.Unmarshal(fromBalRec.Body.Bytes(), &fromBal)
+	if fromBal.Balance != 7500 {
+		t.Fatalf("from balance = %d, want 7500", fromBal.Balance)
+	}
+
+	toBalRec := doJSON(t, h, http.MethodGet, "/v1/wallets/"+toID+"/balance", "")
+	var toBal struct {
+		Balance int64 `json:"balance"`
+	}
+	_ = json.Unmarshal(toBalRec.Body.Bytes(), &toBal)
+	if toBal.Balance != 2500 {
+		t.Fatalf("to balance = %d, want 2500", toBal.Balance)
 	}
 }

@@ -18,9 +18,30 @@ type errorEnvelope struct {
 	Error errorBody `json:"error"`
 }
 
+// StatusError is an HTTP error with an explicit status code, machine-readable code, and message.
+type StatusError struct {
+	Status  int
+	Code    string
+	Message string
+}
+
+func (e *StatusError) Error() string {
+	return e.Message
+}
+
+// NewError constructs an HTTP StatusError handled by Error().
+func NewError(status int, code, message string) error {
+	return &StatusError{
+		Status:  status,
+		Code:    code,
+		Message: message,
+	}
+}
+
 // Error maps err to an HTTP status code and writes a standard JSON error envelope.
 func Error(w http.ResponseWriter, r *http.Request, err error) {
 	var (
+		statusErr   *StatusError
 		maxBytesErr *http.MaxBytesError
 		decErr      *decodeError
 		valErr      *apperr.ValidationError
@@ -28,6 +49,8 @@ func Error(w http.ResponseWriter, r *http.Request, err error) {
 	)
 
 	switch {
+	case errors.As(err, &statusErr):
+		writeErrorEnvelope(w, r, statusErr.Status, statusErr.Code, statusErr.Message, nil)
 	case errors.As(err, &maxBytesErr):
 		writeErrorEnvelope(w, r, http.StatusRequestEntityTooLarge, "payload_too_large", "request body exceeds maximum allowed size", nil)
 	case errors.As(err, &decErr):

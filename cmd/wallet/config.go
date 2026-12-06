@@ -17,6 +17,7 @@ type walletConfig struct {
 	LogFormat       string
 	DatabaseURL     string
 	DBMaxConns      int32
+	RedisURL        string
 }
 
 func loadConfig() (walletConfig, error) {
@@ -46,6 +47,7 @@ func loadConfig() (walletConfig, error) {
 		LogFormat:       env.OneOf("WALLET_LOG_FORMAT", defaultLogFormat, "text", "json"),
 		DatabaseURL:     env.Required("WALLET_DATABASE_URL"),
 		DBMaxConns:      int32(maxConns),
+		RedisURL:        env.String("WALLET_REDIS_URL", "redis://localhost:6379/0"),
 	}
 
 	if err := env.Err(); err != nil {

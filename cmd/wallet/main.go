@@ -11,8 +11,10 @@ import (
 	"time"
 
 	"github.com/sharukhh69/payment/internal/platform/httpx"
+	"github.com/sharukhh69/payment/internal/platform/idempotency"
 	"github.com/sharukhh69/payment/internal/platform/logging"
 	"github.com/sharukhh69/payment/internal/platform/postgres"
+	platformredis "github.com/sharukhh69/payment/internal/platform/redis"
 	"github.com/sharukhh69/payment/internal/wallet"
 )
 
@@ -45,6 +47,15 @@ func main() {
 		os.Exit(1)
 	}
 
+	rdb, err := platformredis.NewClient(ctx, cfg.RedisURL, logger)
+	if err != nil {
+		logger.Warn("redis unavailable; running without idempotency cache", "err", err)
+		rdb = nil
+	}
+
+	idemStore := idempotency.NewStore(pool, rdb)
+	go idemStore.Cleanup(ctx, 15*time.Minute)
+
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -66,7 +77,7 @@ func main() {
 
 	store := wallet.NewStore(pool)
 	svc := wallet.NewService(store)
-	wallet.NewHandler(svc).RegisterRoutes(mux)
+	wallet.NewHandler(svc, idemStore).RegisterRoutes(mux)
 
 	mux.HandleFunc("/", httpx.NotFound)
 
@@ -105,6 +116,11 @@ func main() {
 		logger.Error("shutdown failed", "err", err)
 	}
 
+	if rdb != nil {
+		if err := rdb.Close(); err != nil {
+			logger.Warn("redis close failed", "err", err)
+		}
+	}
 	pool.Close()
 	logger.Info("server stopped")
 }
