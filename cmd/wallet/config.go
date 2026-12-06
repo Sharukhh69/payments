@@ -1,0 +1,55 @@
+package main
+
+import (
+	"log/slog"
+	"os"
+	"time"
+
+	"github.com/sharukhh69/payment/internal/platform/config"
+	"github.com/sharukhh69/payment/internal/platform/logging"
+)
+
+type walletConfig struct {
+	Env             string
+	HTTPAddr        string
+	ShutdownTimeout time.Duration
+	LogLevel        slog.Level
+	LogFormat       string
+	DatabaseURL     string
+	DBMaxConns      int32
+}
+
+func loadConfig() (walletConfig, error) {
+	env := config.New(os.LookupEnv)
+
+	appEnv := env.OneOf("WALLET_ENV", "development", "development", "production")
+	defaultLogFormat := "text"
+	if appEnv == "production" {
+		defaultLogFormat = "json"
+	}
+
+	maxConns := env.Int("WALLET_DB_MAX_CONNS", 10)
+	if maxConns < 1 || maxConns > 100 {
+		env.Invalid("WALLET_DB_MAX_CONNS", "must be between 1 and 100")
+	}
+
+	shutdownTimeout := env.Duration("WALLET_SHUTDOWN_TIMEOUT", 10*time.Second)
+	if shutdownTimeout <= 0 {
+		env.Invalid("WALLET_SHUTDOWN_TIMEOUT", "must be positive")
+	}
+
+	cfg := walletConfig{
+		Env:             appEnv,
+		HTTPAddr:        env.String("WALLET_HTTP_ADDR", ":8081"),
+		ShutdownTimeout: shutdownTimeout,
+		LogLevel:        config.Parse(env, "WALLET_LOG_LEVEL", slog.LevelInfo, logging.ParseLevel),
+		LogFormat:       env.OneOf("WALLET_LOG_FORMAT", defaultLogFormat, "text", "json"),
+		DatabaseURL:     env.Required("WALLET_DATABASE_URL"),
+		DBMaxConns:      int32(maxConns),
+	}
+
+	if err := env.Err(); err != nil {
+		return walletConfig{}, err
+	}
+	return cfg, nil
+}
