@@ -91,7 +91,7 @@ func main() {
 
 		_ = httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 	})
-	wallet.NewHandler(svc, idemStore).RegisterRoutes(mux)
+	wallet.NewHandler(svc, idemStore).RegisterRoutes(mux, verifier)
 	mux.HandleFunc("/", httpx.NotFound)
 
 	httpSrv := &http.Server{

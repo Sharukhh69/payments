@@ -38,6 +38,7 @@ type EntryPage struct {
 // Service implements wallet domain operations and validation.
 type Service struct {
 	store *Store
+	user  *uuid.UUID
 }
 
 // NewService creates a new Service backed by store.
@@ -45,9 +46,14 @@ func NewService(store *Store) *Service {
 	return &Service{store: store}
 }
 
-// WithTx returns a Service whose Store is bound to tx.
+// As returns a copy of Service scoped to userID for ownership checks.
+func (s *Service) As(userID uuid.UUID) *Service {
+	return &Service{store: s.store, user: &userID}
+}
+
+// WithTx returns a Service whose Store is bound to tx, preserving user scope.
 func (s *Service) WithTx(tx pgx.Tx) *Service {
-	return &Service{store: s.store.WithTx(tx)}
+	return &Service{store: s.store.WithTx(tx), user: s.user}
 }
 
 func isValidCurrency(c string) bool {
@@ -102,7 +108,8 @@ func (s *Service) CreateWallet(ctx context.Context, ownerIDStr, currency string)
 	return acct, nil
 }
 
-// Wallet fetches a wallet by ID, hiding system accounts as ErrWalletNotFound.
+// Wallet fetches a wallet by ID, hiding system accounts and wallets owned by
+// other users as ErrWalletNotFound.
 func (s *Service) Wallet(ctx context.Context, id uuid.UUID) (walletdb.Account, error) {
 	acct, err := s.store.GetAccount(ctx, id)
 	if err != nil {
@@ -112,6 +119,9 @@ func (s *Service) Wallet(ctx context.Context, id uuid.UUID) (walletdb.Account, e
 		return walletdb.Account{}, err
 	}
 	if acct.Kind != KindWallet {
+		return walletdb.Account{}, ErrWalletNotFound
+	}
+	if s.user != nil && (acct.OwnerID == nil || *acct.OwnerID != *s.user) {
 		return walletdb.Account{}, ErrWalletNotFound
 	}
 	return acct, nil
@@ -262,7 +272,8 @@ func (s *Service) Transfer(ctx context.Context, fromIDStr, toIDStr string, amoun
 	if err != nil {
 		return PostedTransaction{}, err
 	}
-	toWallet, err := s.Wallet(ctx, toID)
+	// Receivers can be any valid wallet, not necessarily owned by the caller.
+	toWallet, err := (&Service{store: s.store}).Wallet(ctx, toID)
 	if err != nil {
 		return PostedTransaction{}, err
 	}

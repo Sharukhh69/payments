@@ -10,12 +10,11 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/sharukhh69/payment/internal/platform/apperr"
+	"github.com/sharukhh69/payment/internal/platform/authn"
 	"github.com/sharukhh69/payment/internal/platform/httpx"
 	"github.com/sharukhh69/payment/internal/platform/idempotency"
 	"github.com/sharukhh69/payment/internal/wallet/walletdb"
 )
-
-const anonymousScope = "anonymous"
 
 // Handler exposes the wallet REST API over net/http.
 type Handler struct {
@@ -28,18 +27,20 @@ func NewHandler(svc *Service, idem *idempotency.Store) *Handler {
 	return &Handler{svc: svc, idem: idem}
 }
 
-// RegisterRoutes registers all wallet v1 routes on mux.
-func (h *Handler) RegisterRoutes(mux *http.ServeMux) {
-	mux.Handle("POST /v1/wallets", httpx.HandlerFunc(h.createWallet))
-	mux.Handle("GET /v1/wallets/{id}", httpx.HandlerFunc(h.getWallet))
-	mux.Handle("GET /v1/wallets/{id}/balance", httpx.HandlerFunc(h.getBalance))
-	mux.Handle("POST /v1/wallets/{id}/deposits", httpx.HandlerFunc(h.deposit))
-	mux.Handle("GET /v1/wallets/{id}/entries", httpx.HandlerFunc(h.listEntries))
-	mux.Handle("POST /v1/transfers", httpx.HandlerFunc(h.transfer))
+// RegisterRoutes registers all wallet v1 routes on mux behind authn.Require(verifier).
+func (h *Handler) RegisterRoutes(mux *http.ServeMux, verifier *authn.Verifier) {
+	v1 := http.NewServeMux()
+	v1.Handle("POST /v1/wallets", httpx.HandlerFunc(h.createWallet))
+	v1.Handle("GET /v1/wallets/{id}", httpx.HandlerFunc(h.getWallet))
+	v1.Handle("GET /v1/wallets/{id}/balance", httpx.HandlerFunc(h.getBalance))
+	v1.Handle("POST /v1/wallets/{id}/deposits", httpx.HandlerFunc(h.deposit))
+	v1.Handle("GET /v1/wallets/{id}/entries", httpx.HandlerFunc(h.listEntries))
+	v1.Handle("POST /v1/transfers", httpx.HandlerFunc(h.transfer))
+
+	mux.Handle("/v1/", authn.Require(verifier)(v1))
 }
 
 type createWalletRequest struct {
-	OwnerID  string `json:"owner_id"`
 	Currency string `json:"currency"`
 }
 
@@ -107,12 +108,17 @@ func parseWalletID(r *http.Request) (uuid.UUID, error) {
 }
 
 func (h *Handler) createWallet(w http.ResponseWriter, r *http.Request) error {
+	caller, ok := authn.UserID(r.Context())
+	if !ok {
+		return apperr.ErrUnauthenticated
+	}
+
 	var req createWalletRequest
 	if err := httpx.DecodeJSON(w, r, &req); err != nil {
 		return err
 	}
 
-	acct, err := h.svc.CreateWallet(r.Context(), req.OwnerID, req.Currency)
+	acct, err := h.svc.CreateWallet(r.Context(), caller.String(), req.Currency)
 	if err != nil {
 		return err
 	}
@@ -122,12 +128,17 @@ func (h *Handler) createWallet(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handler) getWallet(w http.ResponseWriter, r *http.Request) error {
+	caller, ok := authn.UserID(r.Context())
+	if !ok {
+		return apperr.ErrUnauthenticated
+	}
+
 	id, err := parseWalletID(r)
 	if err != nil {
 		return err
 	}
 
-	acct, err := h.svc.Wallet(r.Context(), id)
+	acct, err := h.svc.As(caller).Wallet(r.Context(), id)
 	if err != nil {
 		return err
 	}
@@ -136,12 +147,17 @@ func (h *Handler) getWallet(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handler) getBalance(w http.ResponseWriter, r *http.Request) error {
+	caller, ok := authn.UserID(r.Context())
+	if !ok {
+		return apperr.ErrUnauthenticated
+	}
+
 	id, err := parseWalletID(r)
 	if err != nil {
 		return err
 	}
 
-	bal, err := h.svc.Balance(r.Context(), id)
+	bal, err := h.svc.As(caller).Balance(r.Context(), id)
 	if err != nil {
 		return err
 	}
@@ -154,6 +170,11 @@ func (h *Handler) getBalance(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handler) deposit(w http.ResponseWriter, r *http.Request) error {
+	caller, ok := authn.UserID(r.Context())
+	if !ok {
+		return apperr.ErrUnauthenticated
+	}
+
 	id, err := parseWalletID(r)
 	if err != nil {
 		return err
@@ -164,13 +185,13 @@ func (h *Handler) deposit(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 
-	key, err := idempotency.NewKey(r, anonymousScope, req)
+	key, err := idempotency.NewKey(r, caller.String(), req)
 	if err != nil {
 		return err
 	}
 
 	res, err := h.idem.Run(r.Context(), key, func(ctx context.Context, tx pgx.Tx) (idempotency.Response, error) {
-		posted, err := h.svc.WithTx(tx).Deposit(ctx, id, Money{
+		posted, err := h.svc.As(caller).WithTx(tx).Deposit(ctx, id, Money{
 			Amount:   req.Amount,
 			Currency: req.Currency,
 		})
@@ -194,6 +215,11 @@ func (h *Handler) deposit(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (h *Handler) listEntries(w http.ResponseWriter, r *http.Request) error {
+	caller, ok := authn.UserID(r.Context())
+	if !ok {
+		return apperr.ErrUnauthenticated
+	}
+
 	id, err := parseWalletID(r)
 	if err != nil {
 		return err
@@ -205,7 +231,7 @@ func (h *Handler) listEntries(w http.ResponseWriter, r *http.Request) error {
 	}
 	cursor := r.URL.Query().Get("cursor")
 
-	page, err := h.svc.Entries(r.Context(), id, limit, cursor)
+	page, err := h.svc.As(caller).Entries(r.Context(), id, limit, cursor)
 	if err != nil {
 		return err
 	}
@@ -245,18 +271,23 @@ type transferResponse struct {
 }
 
 func (h *Handler) transfer(w http.ResponseWriter, r *http.Request) error {
+	caller, ok := authn.UserID(r.Context())
+	if !ok {
+		return apperr.ErrUnauthenticated
+	}
+
 	var req transferRequest
 	if err := httpx.DecodeJSON(w, r, &req); err != nil {
 		return err
 	}
 
-	key, err := idempotency.NewKey(r, anonymousScope, req)
+	key, err := idempotency.NewKey(r, caller.String(), req)
 	if err != nil {
 		return err
 	}
 
 	res, err := h.idem.Run(r.Context(), key, func(ctx context.Context, tx pgx.Tx) (idempotency.Response, error) {
-		posted, err := h.svc.WithTx(tx).Transfer(ctx, req.FromWalletID, req.ToWalletID, Money{
+		posted, err := h.svc.As(caller).WithTx(tx).Transfer(ctx, req.FromWalletID, req.ToWalletID, Money{
 			Amount:   req.Amount,
 			Currency: req.Currency,
 		})

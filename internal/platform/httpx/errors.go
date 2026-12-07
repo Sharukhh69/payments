@@ -23,6 +23,7 @@ type StatusError struct {
 	Status  int
 	Code    string
 	Message string
+	Fields  []apperr.FieldError
 }
 
 func (e *StatusError) Error() string {
@@ -50,7 +51,7 @@ func Error(w http.ResponseWriter, r *http.Request, err error) {
 
 	switch {
 	case errors.As(err, &statusErr):
-		writeErrorEnvelope(w, r, statusErr.Status, statusErr.Code, statusErr.Message, nil)
+		writeErrorEnvelope(w, r, statusErr.Status, statusErr.Code, statusErr.Message, statusErr.Fields)
 	case errors.As(err, &maxBytesErr):
 		writeErrorEnvelope(w, r, http.StatusRequestEntityTooLarge, "payload_too_large", "request body exceeds maximum allowed size", nil)
 	case errors.As(err, &decErr):

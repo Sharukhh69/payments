@@ -1,0 +1,110 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+
+	"github.com/sharukhh69/payment/internal/gateway"
+	"github.com/sharukhh69/payment/internal/platform/authn"
+	"github.com/sharukhh69/payment/internal/platform/logging"
+	platformredis "github.com/sharukhh69/payment/internal/platform/redis"
+	"github.com/sharukhh69/payment/internal/wallet/walletclient"
+)
+
+var version = "dev"
+
+func main() {
+	cfg, err := loadConfig()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "invalid configuration:\n%v\n", err)
+		os.Exit(1)
+	}
+
+	logger := logging.New(logging.Options{
+		Service: "gateway",
+		Version: version,
+		Level:   cfg.LogLevel,
+		Format:  cfg.LogFormat,
+	})
+
+	verifier, err := authn.LoadVerifier(cfg.JWTPublicKeyFile)
+	if err != nil {
+		logger.Error("failed to load jwt public key", "err", err, "path", cfg.JWTPublicKeyFile)
+		os.Exit(1)
+	}
+
+	ctx, stop := signal.NotifyContext(
+		context.Background(),
+		os.Interrupt,
+		syscall.SIGTERM,
+	)
+	defer stop()
+
+	rdb, err := platformredis.NewClient(ctx, cfg.RedisURL, logger)
+	if err != nil {
+		logger.Warn("redis unavailable; rate limiting will fail open", "err", err)
+		rdb = nil
+	}
+
+	walletClient, err := walletclient.New(
+		cfg.WalletAddr,
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+	)
+	if err != nil {
+		logger.Error("failed to create wallet gRPC client", "err", err, "addr", cfg.WalletAddr)
+		os.Exit(1)
+	}
+
+	handler := gateway.New(gateway.Options{
+		Logger:      logger,
+		Verifier:    verifier,
+		AuthURL:     cfg.AuthURL,
+		Wallet:      walletClient,
+		IPLimiter:   gateway.NewLimiter(rdb, "rl:ip", cfg.IPRateLimit, time.Minute),
+		UserLimiter: gateway.NewLimiter(rdb, "rl:user", cfg.UserRateLimit, time.Minute),
+		CORSOrigins: cfg.CORSOrigins,
+	})
+
+	srv := &http.Server{
+		Addr:              cfg.HTTPAddr,
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+
+	go func() {
+		logger.Info("gateway listening", "addr", srv.Addr, "env", cfg.Env, "auth_url", cfg.AuthURL.String(), "wallet_addr", cfg.WalletAddr)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logger.Error("server failed", "err", err)
+			os.Exit(1)
+		}
+	}()
+
+	<-ctx.Done()
+
+	logger.Info("shutting down gracefully")
+
+	shutdownCtx, cancel := context.WithTimeout(
+		context.Background(),
+		cfg.ShutdownTimeout,
+	)
+	defer cancel()
+
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		logger.Error("shutdown failed", "err", err)
+	}
+
+	_ = walletClient.Close()
+	if rdb != nil {
+		_ = rdb.Close()
+	}
+	logger.Info("gateway stopped")
+}

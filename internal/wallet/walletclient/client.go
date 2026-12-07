@@ -34,6 +34,7 @@ const serviceConfigJSON = `{
 		},
 		{
 			"name": [
+				{"service": "wallet.v1.WalletService", "method": "Deposit"},
 				{"service": "wallet.v1.WalletService", "method": "Transfer"}
 			],
 			"retryPolicy": {

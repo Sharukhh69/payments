@@ -1,0 +1,64 @@
+@gateway = http://localhost:8080
+
+### Register
+POST {{gateway}}/v1/auth/register
+Content-Type: application/json
+
+{
+  "email": "alice@example.com",
+  "password": "super-secret-passphrase-123"
+}
+
+### Login
+# @name login
+POST {{gateway}}/v1/auth/login
+Content-Type: application/json
+
+{
+  "email": "alice@example.com",
+  "password": "super-secret-passphrase-123"
+}
+
+### Me
+@token = {{login.response.body.access_token}}
+GET {{gateway}}/v1/auth/me
+Authorization: Bearer {{token}}
+
+### Create Wallet
+# @name createWallet
+POST {{gateway}}/v1/wallets
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+  "currency": "USD"
+}
+
+### Deposit
+@walletId = {{createWallet.response.body.id}}
+POST {{gateway}}/v1/wallets/{{walletId}}/deposits
+Authorization: Bearer {{token}}
+Content-Type: application/json
+Idempotency-Key: dep-001
+
+{
+  "amount": 5000,
+  "currency": "USD"
+}
+
+### Get Balance
+GET {{gateway}}/v1/wallets/{{walletId}}/balance
+Authorization: Bearer {{token}}
+
+### Transfer
+POST {{gateway}}/v1/transfers
+Authorization: Bearer {{token}}
+Content-Type: application/json
+Idempotency-Key: tr-001
+
+{
+  "from_wallet_id": "{{walletId}}",
+  "to_wallet_id": "00000000-0000-0000-0000-000000000000",
+  "amount": 1000,
+  "currency": "USD"
+}
