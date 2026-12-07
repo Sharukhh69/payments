@@ -1,0 +1,14 @@
+version: v2
+clean: true
+managed:
+  enabled: true
+  override:
+    - file_option: go_package_prefix
+      value: github.com/sharukhh69/payment/gen
+plugins:
+  - remote: buf.build/protocolbuffers/go:v1.36.6
+    out: gen
+    opt: paths=source_relative
+  - remote: buf.build/grpc/go:v1.5.1
+    out: gen
+    opt: paths=source_relative

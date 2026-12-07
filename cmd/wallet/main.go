@@ -4,12 +4,21 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
+	"google.golang.org/grpc/health"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/grpc/reflection"
+
+	walletv1 "github.com/sharukhh69/payment/gen/wallet/v1"
+	"github.com/sharukhh69/payment/internal/platform/authn"
+	"github.com/sharukhh69/payment/internal/platform/grpcx"
 	"github.com/sharukhh69/payment/internal/platform/httpx"
 	"github.com/sharukhh69/payment/internal/platform/idempotency"
 	"github.com/sharukhh69/payment/internal/platform/logging"
@@ -34,6 +43,12 @@ func main() {
 		Format:  cfg.LogFormat,
 	})
 
+	verifier, err := authn.LoadVerifier(cfg.JWTPublicKeyFile)
+	if err != nil {
+		logger.Error("failed to load jwt public key", "err", err, "path", cfg.JWTPublicKeyFile)
+		os.Exit(1)
+	}
+
 	ctx, stop := signal.NotifyContext(
 		context.Background(),
 		os.Interrupt,
@@ -56,12 +71,14 @@ func main() {
 	idemStore := idempotency.NewStore(pool, rdb)
 	go idemStore.Cleanup(ctx, 15*time.Minute)
 
-	mux := http.NewServeMux()
+	store := wallet.NewStore(pool)
+	svc := wallet.NewService(store)
 
+	// HTTP server
+	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		_ = httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
-
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
 		pingCtx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
@@ -74,30 +91,54 @@ func main() {
 
 		_ = httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 	})
-
-	store := wallet.NewStore(pool)
-	svc := wallet.NewService(store)
 	wallet.NewHandler(svc, idemStore).RegisterRoutes(mux)
-
 	mux.HandleFunc("/", httpx.NotFound)
 
-	handler := httpx.Chain(
-		mux,
-		httpx.RequestID,
-		httpx.AccessLog(logger),
-		httpx.Recover(logger),
-	)
-
-	srv := &http.Server{
-		Addr:              cfg.HTTPAddr,
-		Handler:           handler,
+	httpSrv := &http.Server{
+		Addr: cfg.HTTPAddr,
+		Handler: httpx.Chain(
+			mux,
+			httpx.RequestID,
+			httpx.AccessLog(logger),
+			httpx.Recover(logger),
+		),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
+	// gRPC server
+	grpcLis, err := net.Listen("tcp", cfg.GRPCAddr)
+	if err != nil {
+		logger.Error("failed to listen grpc", "addr", cfg.GRPCAddr, "err", err)
+		os.Exit(1)
+	}
+
+	grpcSrv := grpcx.NewServer(
+		logger,
+		authn.UnaryInterceptor(verifier, healthpb.Health_ServiceDesc.ServiceName),
+	)
+	walletv1.RegisterWalletServiceServer(grpcSrv, wallet.NewGRPCServer(svc, idemStore))
+
+	healthSrv := health.NewServer()
+	healthSrv.SetServingStatus("", healthpb.HealthCheckResponse_SERVING)
+	healthSrv.SetServingStatus(walletv1.WalletService_ServiceDesc.ServiceName, healthpb.HealthCheckResponse_SERVING)
+	healthpb.RegisterHealthServer(grpcSrv, healthSrv)
+
+	if cfg.Env == "development" {
+		reflection.Register(grpcSrv)
+	}
+
 	go func() {
-		logger.Info("wallet service listening", "addr", srv.Addr, "env", cfg.Env)
-		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			logger.Error("server failed", "err", err)
+		logger.Info("wallet http listening", "addr", httpSrv.Addr, "env", cfg.Env)
+		if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logger.Error("http server failed", "err", err)
+			os.Exit(1)
+		}
+	}()
+
+	go func() {
+		logger.Info("wallet grpc listening", "addr", cfg.GRPCAddr, "env", cfg.Env)
+		if err := grpcSrv.Serve(grpcLis); err != nil {
+			logger.Error("grpc server failed", "err", err)
 			os.Exit(1)
 		}
 	}()
@@ -105,6 +146,7 @@ func main() {
 	<-ctx.Done()
 
 	logger.Info("shutting down gracefully")
+	healthSrv.Shutdown()
 
 	shutdownCtx, cancel := context.WithTimeout(
 		context.Background(),
@@ -112,9 +154,19 @@ func main() {
 	)
 	defer cancel()
 
-	if err := srv.Shutdown(shutdownCtx); err != nil {
-		logger.Error("shutdown failed", "err", err)
-	}
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		if err := httpSrv.Shutdown(shutdownCtx); err != nil {
+			logger.Error("http shutdown failed", "err", err)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		grpcx.Shutdown(shutdownCtx, grpcSrv)
+	}()
+	wg.Wait()
 
 	if rdb != nil {
 		if err := rdb.Close(); err != nil {

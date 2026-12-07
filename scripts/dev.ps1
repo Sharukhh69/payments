@@ -1,6 +1,6 @@
 param(
     [Parameter(Position = 0, Mandatory = $true)]
-    [ValidateSet("migrate-up", "migrate-down", "migrate-version", "migrate-new", "sqlc", "keys", "test", "test-race", "build", "run-wallet", "run-auth")]
+    [ValidateSet("migrate-up", "migrate-down", "migrate-version", "migrate-new", "sqlc", "buf-lint", "buf-breaking", "generate", "keys", "test", "test-race", "build", "run-wallet", "run-auth")]
     [string]$Task,
 
     [string]$Service = "wallet",
@@ -38,6 +38,28 @@ switch ($Task) {
             docker run --rm -v "${PWD}:/src" -w /src sqlc/sqlc generate
         }
     }
+    "buf-lint" {
+        if (Get-Command buf -ErrorAction SilentlyContinue) {
+            buf lint
+        } else {
+            docker run --rm -v "${PWD}:/workspace" -w /workspace bufbuild/buf lint
+        }
+    }
+    "buf-breaking" {
+        if (Get-Command buf -ErrorAction SilentlyContinue) {
+            buf breaking --against '.git#branch=main'
+        } else {
+            docker run --rm -v "${PWD}:/workspace" -w /workspace bufbuild/buf breaking --against '.git#branch=main'
+        }
+    }
+    "generate" {
+        & $PSCommandPath sqlc
+        if (Get-Command buf -ErrorAction SilentlyContinue) {
+            buf generate
+        } else {
+            docker run --rm -v "${PWD}:/workspace" -w /workspace bufbuild/buf generate
+        }
+    }
     "keys" {
         go run ./scripts/genkeys.go
     }
@@ -57,6 +79,7 @@ switch ($Task) {
     }
     "run-wallet" {
         $env:WALLET_DATABASE_URL = $DbUrl
+        $env:WALLET_JWT_PUBLIC_KEY_FILE = "secrets/jwt_public.pem"
         go run -ldflags "-X main.version=$Version" ./cmd/wallet
     }
     "run-auth" {

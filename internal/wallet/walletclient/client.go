@@ -1,0 +1,101 @@
+package walletclient
+
+import (
+	"context"
+	"time"
+
+	"google.golang.org/grpc"
+
+	walletv1 "github.com/sharukhh69/payment/gen/wallet/v1"
+	"github.com/sharukhh69/payment/internal/platform/grpcx"
+)
+
+const defaultCallTimeout = 3 * time.Second
+
+const serviceConfigJSON = `{
+	"loadBalancingConfig": [{"round_robin": {}}],
+	"retryThrottling": {
+		"maxTokens": 10,
+		"tokenRatio": 0.1
+	},
+	"methodConfig": [
+		{
+			"name": [
+				{"service": "wallet.v1.WalletService", "method": "GetWallet"},
+				{"service": "wallet.v1.WalletService", "method": "GetBalance"}
+			],
+			"retryPolicy": {
+				"maxAttempts": 3,
+				"initialBackoff": "0.1s",
+				"maxBackoff": "1s",
+				"backoffMultiplier": 2,
+				"retryableStatusCodes": ["UNAVAILABLE"]
+			}
+		},
+		{
+			"name": [
+				{"service": "wallet.v1.WalletService", "method": "Transfer"}
+			],
+			"retryPolicy": {
+				"maxAttempts": 3,
+				"initialBackoff": "0.1s",
+				"maxBackoff": "1s",
+				"backoffMultiplier": 2,
+				"retryableStatusCodes": ["UNAVAILABLE", "ABORTED"]
+			}
+		}
+	]
+}`
+
+// Client wraps a typed walletv1.WalletServiceClient and its underlying gRPC connection.
+type Client struct {
+	walletv1.WalletServiceClient
+	conn *grpc.ClientConn
+}
+
+// New dials target and returns a configured WalletService client with
+// round-robin load balancing, retries, request-ID propagation, and a default
+// 3-second per-call deadline.
+func New(target string, opts ...grpc.DialOption) (*Client, error) {
+	baseOpts := []grpc.DialOption{
+		grpc.WithDefaultServiceConfig(serviceConfigJSON),
+		grpc.WithChainUnaryInterceptor(
+			grpcx.PropagateRequestID(),
+			defaultTimeoutInterceptor(defaultCallTimeout),
+		),
+	}
+	baseOpts = append(baseOpts, opts...)
+
+	conn, err := grpc.NewClient(target, baseOpts...)
+	if err != nil {
+		return nil, err
+	}
+
+	return &Client{
+		WalletServiceClient: walletv1.NewWalletServiceClient(conn),
+		conn:                conn,
+	}, nil
+}
+
+// Close closes the underlying gRPC connection.
+func (c *Client) Close() error {
+	return c.conn.Close()
+}
+
+func defaultTimeoutInterceptor(d time.Duration) grpc.UnaryClientInterceptor {
+	return func(
+		ctx context.Context,
+		method string,
+		req, reply any,
+		cc *grpc.ClientConn,
+		invoker grpc.UnaryInvoker,
+		opts ...grpc.CallOption,
+	) error {
+		if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, d)
+			defer cancel()
+		}
+		return invoker(ctx, method, req, reply, cc, opts...)
+	}
+}

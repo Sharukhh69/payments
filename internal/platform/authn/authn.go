@@ -48,8 +48,8 @@ func NewVerifier(pub ed25519.PublicKey) (*Verifier, error) {
 	return &Verifier{pub: pub}, nil
 }
 
-// LoadVerifier reads a PKIX PEM-encoded Ed25519 public key from path.
-func LoadVerifier(path string) (*Verifier, error) {
+// ReadPublicKey reads a PKIX PEM-encoded Ed25519 public key from path.
+func ReadPublicKey(path string) (ed25519.PublicKey, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read public key: %w", err)
@@ -65,6 +65,15 @@ func LoadVerifier(path string) (*Verifier, error) {
 	pub, ok := parsed.(ed25519.PublicKey)
 	if !ok {
 		return nil, errors.New("public key is not Ed25519")
+	}
+	return pub, nil
+}
+
+// LoadVerifier reads a PKIX PEM-encoded Ed25519 public key from path.
+func LoadVerifier(path string) (*Verifier, error) {
+	pub, err := ReadPublicKey(path)
+	if err != nil {
+		return nil, err
 	}
 	return NewVerifier(pub)
 }
