@@ -13,6 +13,7 @@ import (
 	"github.com/sharukhh69/payment/internal/platform/apperr"
 	"github.com/sharukhh69/payment/internal/platform/postgres"
 	"github.com/sharukhh69/payment/internal/wallet/walletdb"
+	"github.com/sharukhh69/payment/internal/wallet/walletevents"
 )
 
 const (
@@ -76,15 +77,52 @@ func (s *Store) inTx(ctx context.Context, fn func(q *walletdb.Queries) error) er
 	})
 }
 
-// CreateAccount creates a new ledger account.
+// CreateAccount creates a new ledger account and, for user wallets,
+// atomically enqueues a wallet.wallet.created.v1 outbox event.
 func (s *Store) CreateAccount(ctx context.Context, params walletdb.CreateAccountParams) (walletdb.Account, error) {
-	acct, err := s.q.CreateAccount(ctx, params)
-	if err != nil {
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-			return walletdb.Account{}, ErrAccountExists
+	if params.Kind != KindWallet {
+		acct, err := s.q.CreateAccount(ctx, params)
+		if err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+				return walletdb.Account{}, ErrAccountExists
+			}
+			return walletdb.Account{}, fmt.Errorf("create account: %w", err)
 		}
-		return walletdb.Account{}, fmt.Errorf("create account: %w", err)
+		return acct, nil
+	}
+
+	var acct walletdb.Account
+	err := s.inTx(ctx, func(q *walletdb.Queries) error {
+		var err error
+		acct, err = q.CreateAccount(ctx, params)
+		if err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+				return ErrAccountExists
+			}
+			return fmt.Errorf("create account: %w", err)
+		}
+
+		var ownerID uuid.UUID
+		if acct.OwnerID != nil {
+			ownerID = *acct.OwnerID
+		}
+		return enqueueEvent(
+			ctx,
+			q,
+			walletevents.SubjectWalletCreated,
+			walletevents.TypeWalletCreated,
+			acct.ID,
+			walletevents.WalletCreated{
+				WalletID: acct.ID,
+				OwnerID:  ownerID,
+				Currency: acct.Currency,
+			},
+		)
+	})
+	if err != nil {
+		return walletdb.Account{}, err
 	}
 	return acct, nil
 }

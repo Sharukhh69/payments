@@ -19,6 +19,8 @@ type walletConfig struct {
 	DatabaseURL      string
 	DBMaxConns       int32
 	RedisURL         string
+	NATSURL          string
+	NATSReplicas     int
 	JWTPublicKeyFile string
 }
 
@@ -41,6 +43,11 @@ func loadConfig() (walletConfig, error) {
 		env.Invalid("WALLET_SHUTDOWN_TIMEOUT", "must be positive")
 	}
 
+	natsReplicas := env.Int("WALLET_NATS_REPLICAS", 1)
+	if natsReplicas < 1 {
+		env.Invalid("WALLET_NATS_REPLICAS", "must be >= 1")
+	}
+
 	cfg := walletConfig{
 		Env:              appEnv,
 		HTTPAddr:         env.String("WALLET_HTTP_ADDR", ":8081"),
@@ -51,6 +58,8 @@ func loadConfig() (walletConfig, error) {
 		DatabaseURL:      env.Required("WALLET_DATABASE_URL"),
 		DBMaxConns:       int32(maxConns),
 		RedisURL:         env.String("WALLET_REDIS_URL", "redis://localhost:6379/0"),
+		NATSURL:          env.String("WALLET_NATS_URL", "nats://localhost:4222"),
+		NATSReplicas:     natsReplicas,
 		JWTPublicKeyFile: env.Required("WALLET_JWT_PUBLIC_KEY_FILE"),
 	}
 

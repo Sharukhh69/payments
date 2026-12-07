@@ -155,6 +155,15 @@ type IdempotencyKey struct {
 	ExpiresAt    time.Time   `json:"expires_at"`
 }
 
+type Outbox struct {
+	Seq         int64      `json:"seq"`
+	ID          uuid.UUID  `json:"id"`
+	Subject     string     `json:"subject"`
+	Payload     []byte     `json:"payload"`
+	CreatedAt   time.Time  `json:"created_at"`
+	PublishedAt *time.Time `json:"published_at"`
+}
+
 type Transaction struct {
 	ID          uuid.UUID `json:"id"`
 	Description string    `json:"description"`

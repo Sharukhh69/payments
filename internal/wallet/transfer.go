@@ -11,6 +11,7 @@ import (
 
 	"github.com/sharukhh69/payment/internal/platform/apperr"
 	"github.com/sharukhh69/payment/internal/wallet/walletdb"
+	"github.com/sharukhh69/payment/internal/wallet/walletevents"
 )
 
 // ErrInsufficientFunds is returned when a sender wallet lacks enough balance for a transfer.
@@ -70,7 +71,24 @@ func (s *Store) Transfer(ctx context.Context, fromID, toID uuid.UUID, amount int
 				},
 			},
 		})
-		return err
+		if err != nil {
+			return err
+		}
+
+		return enqueueEvent(
+			ctx,
+			q,
+			walletevents.SubjectTransferCompleted,
+			walletevents.TypeTransferCompleted,
+			fromID,
+			walletevents.TransferCompleted{
+				TransactionID: result.Transaction.ID,
+				FromWalletID:  fromID,
+				ToWalletID:    toID,
+				Amount:        amount,
+				Currency:      currency,
+			},
+		)
 	})
 	if err != nil {
 		return PostedTransaction{}, err
