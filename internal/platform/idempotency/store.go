@@ -17,6 +17,21 @@ import (
 
 const leaseTimeout = time.Minute
 
+var (
+	// ErrKeyReused is returned when an idempotency key is reused with a different payload.
+	ErrKeyReused = httpx.NewError(
+		http.StatusUnprocessableEntity,
+		"idempotency_key_reused",
+		"idempotency key was already used with a different request payload",
+	)
+	// ErrInProgress is returned when a concurrent request with the same key is still running.
+	ErrInProgress = httpx.NewError(
+		http.StatusConflict,
+		"request_in_progress",
+		"a request with this Idempotency-Key is currently in progress",
+	)
+)
+
 // Store coordinates idempotent request execution backed by Postgres and an
 // optional fail-open Redis cache.
 type Store struct {
@@ -33,11 +48,7 @@ func NewStore(pool *pgxpool.Pool, rdb *redis.Client) *Store {
 func (s *Store) Run(ctx context.Context, key Key, work func(ctx context.Context, tx pgx.Tx) (Response, error)) (Response, error) {
 	if cached, ok := getFromCache(ctx, s.rdb, key); ok {
 		if !bytes.Equal(cached.Fingerprint, key.Fingerprint) {
-			return Response{}, httpx.NewError(
-				http.StatusUnprocessableEntity,
-				"idempotency_key_reused",
-				"idempotency key was already used with a different request payload",
-			)
+			return Response{}, ErrKeyReused
 		}
 		return Response{
 			StatusCode: cached.Status,
@@ -142,11 +153,7 @@ func (s *Store) claim(ctx context.Context, key Key) (*Response, error) {
 	}
 
 	if !bytes.Equal(fp, key.Fingerprint) {
-		return nil, httpx.NewError(
-			http.StatusUnprocessableEntity,
-			"idempotency_key_reused",
-			"idempotency key was already used with a different request payload",
-		)
+		return nil, ErrKeyReused
 	}
 
 	if status == "completed" {
@@ -163,11 +170,7 @@ func (s *Store) claim(ctx context.Context, key Key) (*Response, error) {
 	}
 
 	if time.Since(lockedAt) < leaseTimeout {
-		return nil, httpx.NewError(
-			http.StatusConflict,
-			"request_in_progress",
-			"a request with this Idempotency-Key is currently in progress",
-		)
+		return nil, ErrInProgress
 	}
 
 	// Take over abandoned lease >= 1 minute old.

@@ -48,19 +48,26 @@ func isValidRequestID(id string) bool {
 	return true
 }
 
+// WithRequestID validates incomingID (up to 64 [A-Za-z0-9_-] chars) or generates
+// a 26-char ID via crypto/rand.Text(), returning the updated context (with
+// request_id and logging attributes) and the resolved ID.
+func WithRequestID(ctx context.Context, incomingID string) (context.Context, string) {
+	id := incomingID
+	if !isValidRequestID(id) {
+		id = rand.Text()
+	}
+
+	ctx = context.WithValue(ctx, requestIDKey{}, id)
+	ctx = logging.With(ctx, slog.String("request_id", id))
+	return ctx, id
+}
+
 // RequestID validates an incoming X-Request-Id header (up to 64 [A-Za-z0-9_-] chars)
 // or generates a 26-char ID via crypto/rand.Text(), stores it in context and
 // logging attributes, and echoes it in the response header.
 func RequestID(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		id := r.Header.Get(requestIDHeader)
-		if !isValidRequestID(id) {
-			id = rand.Text()
-		}
-
-		ctx := context.WithValue(r.Context(), requestIDKey{}, id)
-		ctx = logging.With(ctx, slog.String("request_id", id))
-
+		ctx, id := WithRequestID(r.Context(), r.Header.Get(requestIDHeader))
 		w.Header().Set(requestIDHeader, id)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})

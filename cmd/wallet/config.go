@@ -10,14 +10,16 @@ import (
 )
 
 type walletConfig struct {
-	Env             string
-	HTTPAddr        string
-	ShutdownTimeout time.Duration
-	LogLevel        slog.Level
-	LogFormat       string
-	DatabaseURL     string
-	DBMaxConns      int32
-	RedisURL        string
+	Env              string
+	HTTPAddr         string
+	GRPCAddr         string
+	ShutdownTimeout  time.Duration
+	LogLevel         slog.Level
+	LogFormat        string
+	DatabaseURL      string
+	DBMaxConns       int32
+	RedisURL         string
+	JWTPublicKeyFile string
 }
 
 func loadConfig() (walletConfig, error) {
@@ -40,14 +42,16 @@ func loadConfig() (walletConfig, error) {
 	}
 
 	cfg := walletConfig{
-		Env:             appEnv,
-		HTTPAddr:        env.String("WALLET_HTTP_ADDR", ":8081"),
-		ShutdownTimeout: shutdownTimeout,
-		LogLevel:        config.Parse(env, "WALLET_LOG_LEVEL", slog.LevelInfo, logging.ParseLevel),
-		LogFormat:       env.OneOf("WALLET_LOG_FORMAT", defaultLogFormat, "text", "json"),
-		DatabaseURL:     env.Required("WALLET_DATABASE_URL"),
-		DBMaxConns:      int32(maxConns),
-		RedisURL:        env.String("WALLET_REDIS_URL", "redis://localhost:6379/0"),
+		Env:              appEnv,
+		HTTPAddr:         env.String("WALLET_HTTP_ADDR", ":8081"),
+		GRPCAddr:         env.String("WALLET_GRPC_ADDR", ":9081"),
+		ShutdownTimeout:  shutdownTimeout,
+		LogLevel:         config.Parse(env, "WALLET_LOG_LEVEL", slog.LevelInfo, logging.ParseLevel),
+		LogFormat:        env.OneOf("WALLET_LOG_FORMAT", defaultLogFormat, "text", "json"),
+		DatabaseURL:      env.Required("WALLET_DATABASE_URL"),
+		DBMaxConns:       int32(maxConns),
+		RedisURL:         env.String("WALLET_REDIS_URL", "redis://localhost:6379/0"),
+		JWTPublicKeyFile: env.Required("WALLET_JWT_PUBLIC_KEY_FILE"),
 	}
 
 	if err := env.Err(); err != nil {
