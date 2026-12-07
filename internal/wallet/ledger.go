@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/sharukhh69/payment/internal/wallet/walletdb"
+	"github.com/sharukhh69/payment/internal/wallet/walletevents"
 )
 
 // EntryInput describes a single debit or credit line within a transaction.
@@ -73,6 +74,54 @@ func insertTransaction(ctx context.Context, q *walletdb.Queries, params PostTran
 		Transaction: txRow,
 		Entries:     entries,
 	}, nil
+}
+
+// Deposit atomically credits walletID from settlementID and enqueues a
+// wallet.deposit.completed.v1 outbox event in the same transaction.
+func (s *Store) Deposit(ctx context.Context, settlementID, walletID uuid.UUID, amount int64, currency string) (PostedTransaction, error) {
+	var result PostedTransaction
+
+	err := s.inTx(ctx, func(q *walletdb.Queries) error {
+		var err error
+		result, err = insertTransaction(ctx, q, PostTransactionParams{
+			Description: fmt.Sprintf("deposit to wallet %s", walletID),
+			Entries: []EntryInput{
+				{
+					AccountID: settlementID,
+					Direction: walletdb.EntryDirectionDebit,
+					Amount:    amount,
+					Currency:  currency,
+				},
+				{
+					AccountID: walletID,
+					Direction: walletdb.EntryDirectionCredit,
+					Amount:    amount,
+					Currency:  currency,
+				},
+			},
+		})
+		if err != nil {
+			return err
+		}
+
+		return enqueueEvent(
+			ctx,
+			q,
+			walletevents.SubjectDepositCompleted,
+			walletevents.TypeDepositCompleted,
+			walletID,
+			walletevents.DepositCompleted{
+				TransactionID: result.Transaction.ID,
+				WalletID:      walletID,
+				Amount:        amount,
+				Currency:      currency,
+			},
+		)
+	})
+	if err != nil {
+		return PostedTransaction{}, err
+	}
+	return result, nil
 }
 
 // ListEntriesByAccount returns keyset-paginated entries for an account ordered newest-first.

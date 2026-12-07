@@ -171,23 +171,7 @@ func (s *Service) Deposit(ctx context.Context, walletID uuid.UUID, amount Money)
 		return PostedTransaction{}, fmt.Errorf("lookup settlement account: %w", err)
 	}
 
-	return s.store.PostTransaction(ctx, PostTransactionParams{
-		Description: fmt.Sprintf("deposit to wallet %s", w.ID),
-		Entries: []EntryInput{
-			{
-				AccountID: settlement.ID,
-				Direction: walletdb.EntryDirectionDebit,
-				Amount:    amount.Amount,
-				Currency:  w.Currency,
-			},
-			{
-				AccountID: w.ID,
-				Direction: walletdb.EntryDirectionCredit,
-				Amount:    amount.Amount,
-				Currency:  w.Currency,
-			},
-		},
-	})
+	return s.store.Deposit(ctx, settlement.ID, w.ID, amount.Amount, w.Currency)
 }
 
 // Entries returns a keyset-paginated list of entries for a wallet.

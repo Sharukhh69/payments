@@ -22,9 +22,12 @@ import (
 	"github.com/sharukhh69/payment/internal/platform/httpx"
 	"github.com/sharukhh69/payment/internal/platform/idempotency"
 	"github.com/sharukhh69/payment/internal/platform/logging"
+	"github.com/sharukhh69/payment/internal/platform/natsx"
+	"github.com/sharukhh69/payment/internal/platform/outbox"
 	"github.com/sharukhh69/payment/internal/platform/postgres"
 	platformredis "github.com/sharukhh69/payment/internal/platform/redis"
 	"github.com/sharukhh69/payment/internal/wallet"
+	"github.com/sharukhh69/payment/internal/wallet/walletevents"
 )
 
 var version = "dev"
@@ -70,6 +73,23 @@ func main() {
 
 	idemStore := idempotency.NewStore(pool, rdb)
 	go idemStore.Cleanup(ctx, 15*time.Minute)
+
+	nc, js, err := natsx.Connect(cfg.NATSURL, "wallet", logger)
+	if err != nil {
+		logger.Error("failed to connect to nats", "err", err)
+		os.Exit(1)
+	}
+	if _, err := natsx.EnsureStream(ctx, js, walletevents.StreamConfig(cfg.NATSReplicas), logger); err != nil {
+		logger.Error("failed to ensure wallet jetstream stream", "err", err)
+		os.Exit(1)
+	}
+
+	relayCtx, cancelRelay := context.WithCancel(context.Background())
+	relayDone := make(chan struct{})
+	go func() {
+		defer close(relayDone)
+		outbox.NewRelay(pool, js, logger).Run(relayCtx)
+	}()
 
 	store := wallet.NewStore(pool)
 	svc := wallet.NewService(store)
@@ -168,6 +188,11 @@ func main() {
 	}()
 	wg.Wait()
 
+	// Drain outbox relay after HTTP/gRPC handlers have stopped writing.
+	cancelRelay()
+	<-relayDone
+
+	nc.Close()
 	if rdb != nil {
 		if err := rdb.Close(); err != nil {
 			logger.Warn("redis close failed", "err", err)
