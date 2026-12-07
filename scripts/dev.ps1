@@ -1,13 +1,14 @@
 param(
     [Parameter(Position = 0, Mandatory = $true)]
-    [ValidateSet("migrate-up", "migrate-down", "migrate-version", "migrate-new", "sqlc", "buf-lint", "buf-breaking", "generate", "keys", "test", "test-race", "build", "run-wallet", "run-auth")]
+    [ValidateSet("migrate-up", "migrate-down", "migrate-version", "migrate-new", "sqlc", "buf-lint", "buf-breaking", "generate", "keys", "test", "test-race", "build", "run-wallet", "run-auth", "run-gateway")]
     [string]$Task,
 
     [string]$Service = "wallet",
     [string]$Name,
     [string]$DbUrl = "postgres://payments:payments@localhost:5432/$Service`?sslmode=disable",
     [string]$WalletTestDbUrl = "postgres://payments:payments@localhost:5432/wallet`?sslmode=disable",
-    [string]$AuthTestDbUrl = "postgres://payments:payments@localhost:5432/auth`?sslmode=disable"
+    [string]$AuthTestDbUrl = "postgres://payments:payments@localhost:5432/auth`?sslmode=disable",
+    [string]$TestRedisUrl = "redis://localhost:6379/1"
 )
 
 $ErrorActionPreference = "Stop"
@@ -66,11 +67,13 @@ switch ($Task) {
     "test" {
         $env:WALLET_TEST_DATABASE_URL = $WalletTestDbUrl
         $env:AUTH_TEST_DATABASE_URL = $AuthTestDbUrl
+        $env:GATEWAY_TEST_REDIS_URL = $TestRedisUrl
         go test -v ./...
     }
     "test-race" {
         $env:WALLET_TEST_DATABASE_URL = $WalletTestDbUrl
         $env:AUTH_TEST_DATABASE_URL = $AuthTestDbUrl
+        $env:GATEWAY_TEST_REDIS_URL = $TestRedisUrl
         go test -race -count=1 -v ./...
     }
     "build" {
@@ -85,5 +88,9 @@ switch ($Task) {
     "run-auth" {
         $env:AUTH_DATABASE_URL = "postgres://payments:payments@localhost:5432/auth?sslmode=disable"
         go run -ldflags "-X main.version=$Version" ./cmd/auth
+    }
+    "run-gateway" {
+        $env:GATEWAY_JWT_PUBLIC_KEY_FILE = "secrets/jwt_public.pem"
+        go run -ldflags "-X main.version=$Version" ./cmd/gateway
     }
 }

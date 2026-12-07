@@ -33,7 +33,7 @@ import (
 	"github.com/sharukhh69/payment/internal/wallet/walletclient"
 )
 
-func setupGRPCBufconn(t *testing.T) (*walletclient.Client, *grpc.ClientConn, *wallet.Service, string) {
+func setupGRPCBufconn(t *testing.T) (*walletclient.Client, *grpc.ClientConn, *auth.TokenIssuer) {
 	t.Helper()
 
 	dsn := os.Getenv("WALLET_TEST_DATABASE_URL")
@@ -59,10 +59,6 @@ func setupGRPCBufconn(t *testing.T) (*walletclient.Client, *grpc.ClientConn, *wa
 	issuer, err := auth.NewTokenIssuer(priv, 15*time.Minute)
 	if err != nil {
 		t.Fatalf("NewTokenIssuer: %v", err)
-	}
-	token, err := issuer.IssueAccessToken(uuid.New())
-	if err != nil {
-		t.Fatalf("IssueAccessToken: %v", err)
 	}
 
 	logger := logging.New(logging.Options{
@@ -120,11 +116,11 @@ func setupGRPCBufconn(t *testing.T) (*walletclient.Client, *grpc.ClientConn, *wa
 	}
 	t.Cleanup(func() { _ = rawConn.Close() })
 
-	return client, rawConn, svc, token
+	return client, rawConn, issuer
 }
 
 func TestWalletGRPCAuthAndHealth(t *testing.T) {
-	client, rawConn, _, token := setupGRPCBufconn(t)
+	client, rawConn, issuer := setupGRPCBufconn(t)
 	ctx := context.Background()
 
 	// Unauthenticated WalletService call -> Unauthenticated
@@ -143,7 +139,10 @@ func TestWalletGRPCAuthAndHealth(t *testing.T) {
 		t.Fatalf("health status = %s, want SERVING", hResp.GetStatus())
 	}
 
-	// Authenticated GetWallet on missing UUID -> NotFound
+	token, err := issuer.IssueAccessToken(uuid.New())
+	if err != nil {
+		t.Fatalf("IssueAccessToken: %v", err)
+	}
 	authCtx := authn.WithToken(ctx, token)
 	_, err = client.GetWallet(authCtx, &walletv1.GetWalletRequest{WalletId: uuid.NewString()})
 	if status.Code(err) != codes.NotFound {
@@ -151,24 +150,51 @@ func TestWalletGRPCAuthAndHealth(t *testing.T) {
 	}
 }
 
-func TestWalletGRPCErrDetailsAndIdempotentTransfer(t *testing.T) {
-	client, _, svc, token := setupGRPCBufconn(t)
-	ctx := authn.WithToken(context.Background(), token)
+func TestWalletGRPCOwnershipErrDetailsAndIdempotentTransfer(t *testing.T) {
+	client, _, issuer := setupGRPCBufconn(t)
 
-	fromW, err := svc.CreateWallet(ctx, uuid.NewString(), "USD")
+	aliceTok, _ := issuer.IssueAccessToken(uuid.New())
+	bobTok, _ := issuer.IssueAccessToken(uuid.New())
+	aliceCtx := authn.WithToken(context.Background(), aliceTok)
+	bobCtx := authn.WithToken(context.Background(), bobTok)
+
+	fromResp, err := client.CreateWallet(aliceCtx, &walletv1.CreateWalletRequest{Currency: "USD"})
 	if err != nil {
-		t.Fatalf("CreateWallet(from): %v", err)
+		t.Fatalf("CreateWallet(alice): %v", err)
 	}
-	toW, err := svc.CreateWallet(ctx, uuid.NewString(), "USD")
+	toResp, err := client.CreateWallet(bobCtx, &walletv1.CreateWalletRequest{Currency: "USD"})
 	if err != nil {
-		t.Fatalf("CreateWallet(to): %v", err)
+		t.Fatalf("CreateWallet(bob): %v", err)
 	}
-	if _, err := svc.Deposit(ctx, fromW.ID, wallet.Money{Amount: 5000, Currency: "USD"}); err != nil {
+	fromID := fromResp.GetWallet().GetId()
+	toID := toResp.GetWallet().GetId()
+
+	if _, err := client.Deposit(aliceCtx, &walletv1.DepositRequest{
+		IdempotencyKey: "grpc-dep-" + uuid.NewString(),
+		WalletId:       fromID,
+		Amount:         &walletv1.Money{AmountMinor: 5000, Currency: "USD"},
+	}); err != nil {
 		t.Fatalf("Deposit: %v", err)
 	}
 
+	// Bob cannot view or debit Alice's wallet -> codes.NotFound
+	if _, err := client.GetWallet(bobCtx, &walletv1.GetWalletRequest{WalletId: fromID}); status.Code(err) != codes.NotFound {
+		t.Fatalf("bob GetWallet(alice) code = %s, want NotFound", status.Code(err))
+	}
+	if _, err := client.GetBalance(bobCtx, &walletv1.GetBalanceRequest{WalletId: fromID}); status.Code(err) != codes.NotFound {
+		t.Fatalf("bob GetBalance(alice) code = %s, want NotFound", status.Code(err))
+	}
+	if _, err := client.Transfer(bobCtx, &walletv1.TransferRequest{
+		IdempotencyKey: "bob-steal-" + uuid.NewString(),
+		FromWalletId:   fromID,
+		ToWalletId:     toID,
+		Amount:         &walletv1.Money{AmountMinor: 100, Currency: "USD"},
+	}); status.Code(err) != codes.NotFound {
+		t.Fatalf("bob Transfer(from=alice) code = %s, want NotFound", status.Code(err))
+	}
+
 	// 1. InvalidArgument with errdetails.BadRequest
-	_, err = client.GetWallet(ctx, &walletv1.GetWalletRequest{WalletId: "not-a-uuid"})
+	_, err = client.GetWallet(aliceCtx, &walletv1.GetWalletRequest{WalletId: "not-a-uuid"})
 	st := status.Convert(err)
 	if st.Code() != codes.InvalidArgument {
 		t.Fatalf("bad uuid code = %s, want InvalidArgument", st.Code())
@@ -184,10 +210,10 @@ func TestWalletGRPCErrDetailsAndIdempotentTransfer(t *testing.T) {
 	}
 
 	// 2. FailedPrecondition with errdetails.ErrorInfo (insufficient_funds)
-	_, err = client.Transfer(ctx, &walletv1.TransferRequest{
+	_, err = client.Transfer(aliceCtx, &walletv1.TransferRequest{
 		IdempotencyKey: "grpc-insuff-" + uuid.NewString(),
-		FromWalletId:   fromW.ID.String(),
-		ToWalletId:     toW.ID.String(),
+		FromWalletId:   fromID,
+		ToWalletId:     toID,
 		Amount:         &walletv1.Money{AmountMinor: 99999, Currency: "USD"},
 	})
 	st = status.Convert(err)
@@ -208,13 +234,13 @@ func TestWalletGRPCErrDetailsAndIdempotentTransfer(t *testing.T) {
 	idemKey := "grpc-transfer-" + uuid.NewString()
 	req := &walletv1.TransferRequest{
 		IdempotencyKey: idemKey,
-		FromWalletId:   fromW.ID.String(),
-		ToWalletId:     toW.ID.String(),
+		FromWalletId:   fromID,
+		ToWalletId:     toID,
 		Amount:         &walletv1.Money{AmountMinor: 1500, Currency: "USD"},
 	}
 
 	var hdr1 metadata.MD
-	resp1, err := client.Transfer(ctx, req, grpc.Header(&hdr1))
+	resp1, err := client.Transfer(aliceCtx, req, grpc.Header(&hdr1))
 	if err != nil {
 		t.Fatalf("Transfer(1): %v", err)
 	}
@@ -223,7 +249,7 @@ func TestWalletGRPCErrDetailsAndIdempotentTransfer(t *testing.T) {
 	}
 
 	var hdr2 metadata.MD
-	resp2, err := client.Transfer(ctx, req, grpc.Header(&hdr2))
+	resp2, err := client.Transfer(aliceCtx, req, grpc.Header(&hdr2))
 	if err != nil {
 		t.Fatalf("Transfer(2): %v", err)
 	}
@@ -234,7 +260,7 @@ func TestWalletGRPCErrDetailsAndIdempotentTransfer(t *testing.T) {
 		t.Fatalf("expected idempotent-replayed: true on replay, got %v", vals)
 	}
 
-	balResp, err := client.GetBalance(ctx, &walletv1.GetBalanceRequest{WalletId: fromW.ID.String()})
+	balResp, err := client.GetBalance(aliceCtx, &walletv1.GetBalanceRequest{WalletId: fromID})
 	if err != nil {
 		t.Fatalf("GetBalance: %v", err)
 	}
