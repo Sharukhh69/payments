@@ -1,6 +1,6 @@
 param(
     [Parameter(Position = 0, Mandatory = $true)]
-    [ValidateSet("migrate-up", "migrate-down", "migrate-version", "migrate-new", "sqlc", "buf-lint", "buf-breaking", "generate", "keys", "test", "test-race", "build", "run-wallet", "run-auth", "run-gateway", "run-eventlog")]
+    [ValidateSet("migrate-up", "migrate-down", "migrate-version", "migrate-new", "sqlc", "buf-lint", "buf-breaking", "generate", "keys", "test", "test-race", "build", "run-wallet", "run-auth", "run-gateway", "run-eventlog", "run-notification")]
     [string]$Task,
 
     [string]$Service = "wallet",
@@ -98,5 +98,9 @@ switch ($Task) {
     }
     "run-eventlog" {
         go run ./cmd/eventlog
+    }
+    "run-notification" {
+        $env:NOTIFICATION_DATABASE_URL = "postgres://payments:payments@localhost:5432/notification?sslmode=disable"
+        go run -ldflags "-X main.version=$Version" ./cmd/notification
     }
 }

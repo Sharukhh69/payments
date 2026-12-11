@@ -12,6 +12,7 @@ import (
 type authConfig struct {
 	Env               string
 	HTTPAddr          string
+	GRPCAddr          string
 	ShutdownTimeout   time.Duration
 	LogLevel          slog.Level
 	LogFormat         string
@@ -54,6 +55,7 @@ func loadConfig() (authConfig, error) {
 	cfg := authConfig{
 		Env:               appEnv,
 		HTTPAddr:          env.String("AUTH_HTTP_ADDR", ":8082"),
+		GRPCAddr:          env.String("AUTH_GRPC_ADDR", ":9082"),
 		ShutdownTimeout:   shutdownTimeout,
 		LogLevel:          config.Parse(env, "AUTH_LOG_LEVEL", slog.LevelInfo, logging.ParseLevel),
 		LogFormat:         env.OneOf("AUTH_LOG_FORMAT", defaultLogFormat, "text", "json"),
