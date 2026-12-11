@@ -1,0 +1,21 @@
+@gateway = http://localhost:8080
+@token = replace-with-jwt
+
+### Initiate Transfer Saga (202 Accepted)
+# @name createTransfer
+POST {{gateway}}/v1/transfers
+Authorization: Bearer {{token}}
+Content-Type: application/json
+Idempotency-Key: saga-tr-001
+
+{
+  "from_wallet_id": "00000000-0000-0000-0000-000000000001",
+  "to_wallet_id": "00000000-0000-0000-0000-000000000002",
+  "amount": 1000,
+  "currency": "USD"
+}
+
+### Poll Transfer Status
+@transferId = {{createTransfer.response.body.id}}
+GET {{gateway}}/v1/transfers/{{transferId}}
+Authorization: Bearer {{token}}

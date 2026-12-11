@@ -77,3 +77,66 @@ service WalletService {
   rpc Deposit(DepositRequest) returns (DepositResponse);
   rpc Transfer(TransferRequest) returns (TransferResponse);
 }
+
+enum HoldStatus {
+  HOLD_STATUS_UNSPECIFIED = 0;
+  HOLD_STATUS_HELD = 1;
+  HOLD_STATUS_CAPTURED = 2;
+  HOLD_STATUS_RELEASED = 3;
+}
+
+message Hold {
+  string id = 1;
+  string wallet_id = 2;
+  Money amount = 3;
+  HoldStatus status = 4;
+  string hold_tx_id = 5;
+  string to_wallet_id = 6;
+  string settle_tx_id = 7;
+  google.protobuf.Timestamp create_time = 8;
+  google.protobuf.Timestamp settle_time = 9;
+}
+
+message HoldRequest {
+  string hold_id = 1;
+  string owner_id = 2;
+  string wallet_id = 3;
+  Money amount = 4;
+}
+
+message HoldResponse {
+  Hold hold = 1;
+}
+
+message CaptureRequest {
+  string hold_id = 1;
+  string to_wallet_id = 2;
+}
+
+message CaptureResponse {
+  Hold hold = 1;
+}
+
+message ReleaseRequest {
+  string hold_id = 1;
+}
+
+message ReleaseResponse {
+  Hold hold = 1;
+}
+
+message GetWalletOwnerRequest {
+  string wallet_id = 1;
+}
+
+message GetWalletOwnerResponse {
+  string wallet_id = 1;
+  string owner_id = 2;
+}
+
+service HoldService {
+  rpc Hold(HoldRequest) returns (HoldResponse);
+  rpc Capture(CaptureRequest) returns (CaptureResponse);
+  rpc Release(ReleaseRequest) returns (ReleaseResponse);
+  rpc GetWalletOwner(GetWalletOwnerRequest) returns (GetWalletOwnerResponse);
+}

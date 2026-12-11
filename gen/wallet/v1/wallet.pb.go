@@ -22,6 +22,58 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+type HoldStatus int32
+
+const (
+	HoldStatus_HOLD_STATUS_UNSPECIFIED HoldStatus = 0
+	HoldStatus_HOLD_STATUS_HELD        HoldStatus = 1
+	HoldStatus_HOLD_STATUS_CAPTURED    HoldStatus = 2
+	HoldStatus_HOLD_STATUS_RELEASED    HoldStatus = 3
+)
+
+// Enum value maps for HoldStatus.
+var (
+	HoldStatus_name = map[int32]string{
+		0: "HOLD_STATUS_UNSPECIFIED",
+		1: "HOLD_STATUS_HELD",
+		2: "HOLD_STATUS_CAPTURED",
+		3: "HOLD_STATUS_RELEASED",
+	}
+	HoldStatus_value = map[string]int32{
+		"HOLD_STATUS_UNSPECIFIED": 0,
+		"HOLD_STATUS_HELD":        1,
+		"HOLD_STATUS_CAPTURED":    2,
+		"HOLD_STATUS_RELEASED":    3,
+	}
+)
+
+func (x HoldStatus) Enum() *HoldStatus {
+	p := new(HoldStatus)
+	*p = x
+	return p
+}
+
+func (x HoldStatus) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (HoldStatus) Descriptor() protoreflect.EnumDescriptor {
+	return file_wallet_v1_wallet_proto_enumTypes[0].Descriptor()
+}
+
+func (HoldStatus) Type() protoreflect.EnumType {
+	return &file_wallet_v1_wallet_proto_enumTypes[0]
+}
+
+func (x HoldStatus) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use HoldStatus.Descriptor instead.
+func (HoldStatus) EnumDescriptor() ([]byte, []int) {
+	return file_wallet_v1_wallet_proto_rawDescGZIP(), []int{0}
+}
+
 type Money struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	AmountMinor   int64                  `protobuf:"varint,1,opt,name=amount_minor,json=amountMinor,proto3" json:"amount_minor,omitempty"`
@@ -694,6 +746,506 @@ func (x *TransferResponse) GetCreateTime() *timestamppb.Timestamp {
 	return nil
 }
 
+type Hold struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	WalletId      string                 `protobuf:"bytes,2,opt,name=wallet_id,json=walletId,proto3" json:"wallet_id,omitempty"`
+	Amount        *Money                 `protobuf:"bytes,3,opt,name=amount,proto3" json:"amount,omitempty"`
+	Status        HoldStatus             `protobuf:"varint,4,opt,name=status,proto3,enum=wallet.v1.HoldStatus" json:"status,omitempty"`
+	HoldTxId      string                 `protobuf:"bytes,5,opt,name=hold_tx_id,json=holdTxId,proto3" json:"hold_tx_id,omitempty"`
+	ToWalletId    string                 `protobuf:"bytes,6,opt,name=to_wallet_id,json=toWalletId,proto3" json:"to_wallet_id,omitempty"`
+	SettleTxId    string                 `protobuf:"bytes,7,opt,name=settle_tx_id,json=settleTxId,proto3" json:"settle_tx_id,omitempty"`
+	CreateTime    *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=create_time,json=createTime,proto3" json:"create_time,omitempty"`
+	SettleTime    *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=settle_time,json=settleTime,proto3" json:"settle_time,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Hold) Reset() {
+	*x = Hold{}
+	mi := &file_wallet_v1_wallet_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Hold) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Hold) ProtoMessage() {}
+
+func (x *Hold) ProtoReflect() protoreflect.Message {
+	mi := &file_wallet_v1_wallet_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Hold.ProtoReflect.Descriptor instead.
+func (*Hold) Descriptor() ([]byte, []int) {
+	return file_wallet_v1_wallet_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *Hold) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *Hold) GetWalletId() string {
+	if x != nil {
+		return x.WalletId
+	}
+	return ""
+}
+
+func (x *Hold) GetAmount() *Money {
+	if x != nil {
+		return x.Amount
+	}
+	return nil
+}
+
+func (x *Hold) GetStatus() HoldStatus {
+	if x != nil {
+		return x.Status
+	}
+	return HoldStatus_HOLD_STATUS_UNSPECIFIED
+}
+
+func (x *Hold) GetHoldTxId() string {
+	if x != nil {
+		return x.HoldTxId
+	}
+	return ""
+}
+
+func (x *Hold) GetToWalletId() string {
+	if x != nil {
+		return x.ToWalletId
+	}
+	return ""
+}
+
+func (x *Hold) GetSettleTxId() string {
+	if x != nil {
+		return x.SettleTxId
+	}
+	return ""
+}
+
+func (x *Hold) GetCreateTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CreateTime
+	}
+	return nil
+}
+
+func (x *Hold) GetSettleTime() *timestamppb.Timestamp {
+	if x != nil {
+		return x.SettleTime
+	}
+	return nil
+}
+
+type HoldRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	HoldId        string                 `protobuf:"bytes,1,opt,name=hold_id,json=holdId,proto3" json:"hold_id,omitempty"`
+	OwnerId       string                 `protobuf:"bytes,2,opt,name=owner_id,json=ownerId,proto3" json:"owner_id,omitempty"`
+	WalletId      string                 `protobuf:"bytes,3,opt,name=wallet_id,json=walletId,proto3" json:"wallet_id,omitempty"`
+	Amount        *Money                 `protobuf:"bytes,4,opt,name=amount,proto3" json:"amount,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HoldRequest) Reset() {
+	*x = HoldRequest{}
+	mi := &file_wallet_v1_wallet_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HoldRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HoldRequest) ProtoMessage() {}
+
+func (x *HoldRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_wallet_v1_wallet_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HoldRequest.ProtoReflect.Descriptor instead.
+func (*HoldRequest) Descriptor() ([]byte, []int) {
+	return file_wallet_v1_wallet_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *HoldRequest) GetHoldId() string {
+	if x != nil {
+		return x.HoldId
+	}
+	return ""
+}
+
+func (x *HoldRequest) GetOwnerId() string {
+	if x != nil {
+		return x.OwnerId
+	}
+	return ""
+}
+
+func (x *HoldRequest) GetWalletId() string {
+	if x != nil {
+		return x.WalletId
+	}
+	return ""
+}
+
+func (x *HoldRequest) GetAmount() *Money {
+	if x != nil {
+		return x.Amount
+	}
+	return nil
+}
+
+type HoldResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Hold          *Hold                  `protobuf:"bytes,1,opt,name=hold,proto3" json:"hold,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HoldResponse) Reset() {
+	*x = HoldResponse{}
+	mi := &file_wallet_v1_wallet_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HoldResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HoldResponse) ProtoMessage() {}
+
+func (x *HoldResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_wallet_v1_wallet_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HoldResponse.ProtoReflect.Descriptor instead.
+func (*HoldResponse) Descriptor() ([]byte, []int) {
+	return file_wallet_v1_wallet_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *HoldResponse) GetHold() *Hold {
+	if x != nil {
+		return x.Hold
+	}
+	return nil
+}
+
+type CaptureRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	HoldId        string                 `protobuf:"bytes,1,opt,name=hold_id,json=holdId,proto3" json:"hold_id,omitempty"`
+	ToWalletId    string                 `protobuf:"bytes,2,opt,name=to_wallet_id,json=toWalletId,proto3" json:"to_wallet_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CaptureRequest) Reset() {
+	*x = CaptureRequest{}
+	mi := &file_wallet_v1_wallet_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CaptureRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CaptureRequest) ProtoMessage() {}
+
+func (x *CaptureRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_wallet_v1_wallet_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CaptureRequest.ProtoReflect.Descriptor instead.
+func (*CaptureRequest) Descriptor() ([]byte, []int) {
+	return file_wallet_v1_wallet_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *CaptureRequest) GetHoldId() string {
+	if x != nil {
+		return x.HoldId
+	}
+	return ""
+}
+
+func (x *CaptureRequest) GetToWalletId() string {
+	if x != nil {
+		return x.ToWalletId
+	}
+	return ""
+}
+
+type CaptureResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Hold          *Hold                  `protobuf:"bytes,1,opt,name=hold,proto3" json:"hold,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CaptureResponse) Reset() {
+	*x = CaptureResponse{}
+	mi := &file_wallet_v1_wallet_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CaptureResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CaptureResponse) ProtoMessage() {}
+
+func (x *CaptureResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_wallet_v1_wallet_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CaptureResponse.ProtoReflect.Descriptor instead.
+func (*CaptureResponse) Descriptor() ([]byte, []int) {
+	return file_wallet_v1_wallet_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *CaptureResponse) GetHold() *Hold {
+	if x != nil {
+		return x.Hold
+	}
+	return nil
+}
+
+type ReleaseRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	HoldId        string                 `protobuf:"bytes,1,opt,name=hold_id,json=holdId,proto3" json:"hold_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReleaseRequest) Reset() {
+	*x = ReleaseRequest{}
+	mi := &file_wallet_v1_wallet_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReleaseRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReleaseRequest) ProtoMessage() {}
+
+func (x *ReleaseRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_wallet_v1_wallet_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReleaseRequest.ProtoReflect.Descriptor instead.
+func (*ReleaseRequest) Descriptor() ([]byte, []int) {
+	return file_wallet_v1_wallet_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *ReleaseRequest) GetHoldId() string {
+	if x != nil {
+		return x.HoldId
+	}
+	return ""
+}
+
+type ReleaseResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Hold          *Hold                  `protobuf:"bytes,1,opt,name=hold,proto3" json:"hold,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReleaseResponse) Reset() {
+	*x = ReleaseResponse{}
+	mi := &file_wallet_v1_wallet_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReleaseResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReleaseResponse) ProtoMessage() {}
+
+func (x *ReleaseResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_wallet_v1_wallet_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReleaseResponse.ProtoReflect.Descriptor instead.
+func (*ReleaseResponse) Descriptor() ([]byte, []int) {
+	return file_wallet_v1_wallet_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *ReleaseResponse) GetHold() *Hold {
+	if x != nil {
+		return x.Hold
+	}
+	return nil
+}
+
+type GetWalletOwnerRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	WalletId      string                 `protobuf:"bytes,1,opt,name=wallet_id,json=walletId,proto3" json:"wallet_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetWalletOwnerRequest) Reset() {
+	*x = GetWalletOwnerRequest{}
+	mi := &file_wallet_v1_wallet_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetWalletOwnerRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetWalletOwnerRequest) ProtoMessage() {}
+
+func (x *GetWalletOwnerRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_wallet_v1_wallet_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetWalletOwnerRequest.ProtoReflect.Descriptor instead.
+func (*GetWalletOwnerRequest) Descriptor() ([]byte, []int) {
+	return file_wallet_v1_wallet_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *GetWalletOwnerRequest) GetWalletId() string {
+	if x != nil {
+		return x.WalletId
+	}
+	return ""
+}
+
+type GetWalletOwnerResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	WalletId      string                 `protobuf:"bytes,1,opt,name=wallet_id,json=walletId,proto3" json:"wallet_id,omitempty"`
+	OwnerId       string                 `protobuf:"bytes,2,opt,name=owner_id,json=ownerId,proto3" json:"owner_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetWalletOwnerResponse) Reset() {
+	*x = GetWalletOwnerResponse{}
+	mi := &file_wallet_v1_wallet_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetWalletOwnerResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetWalletOwnerResponse) ProtoMessage() {}
+
+func (x *GetWalletOwnerResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_wallet_v1_wallet_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetWalletOwnerResponse.ProtoReflect.Descriptor instead.
+func (*GetWalletOwnerResponse) Descriptor() ([]byte, []int) {
+	return file_wallet_v1_wallet_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *GetWalletOwnerResponse) GetWalletId() string {
+	if x != nil {
+		return x.WalletId
+	}
+	return ""
+}
+
+func (x *GetWalletOwnerResponse) GetOwnerId() string {
+	if x != nil {
+		return x.OwnerId
+	}
+	return ""
+}
+
 var File_wallet_v1_wallet_proto protoreflect.FileDescriptor
 
 const file_wallet_v1_wallet_proto_rawDesc = "" +
@@ -745,14 +1297,62 @@ const file_wallet_v1_wallet_proto_rawDesc = "" +
 	"toWalletId\x12(\n" +
 	"\x06amount\x18\x04 \x01(\v2\x10.wallet.v1.MoneyR\x06amount\x12;\n" +
 	"\vcreate_time\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"createTime2\xfa\x02\n" +
+	"createTime\"\xe8\x02\n" +
+	"\x04Hold\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
+	"\twallet_id\x18\x02 \x01(\tR\bwalletId\x12(\n" +
+	"\x06amount\x18\x03 \x01(\v2\x10.wallet.v1.MoneyR\x06amount\x12-\n" +
+	"\x06status\x18\x04 \x01(\x0e2\x15.wallet.v1.HoldStatusR\x06status\x12\x1c\n" +
+	"\n" +
+	"hold_tx_id\x18\x05 \x01(\tR\bholdTxId\x12 \n" +
+	"\fto_wallet_id\x18\x06 \x01(\tR\n" +
+	"toWalletId\x12 \n" +
+	"\fsettle_tx_id\x18\a \x01(\tR\n" +
+	"settleTxId\x12;\n" +
+	"\vcreate_time\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"createTime\x12;\n" +
+	"\vsettle_time\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"settleTime\"\x88\x01\n" +
+	"\vHoldRequest\x12\x17\n" +
+	"\ahold_id\x18\x01 \x01(\tR\x06holdId\x12\x19\n" +
+	"\bowner_id\x18\x02 \x01(\tR\aownerId\x12\x1b\n" +
+	"\twallet_id\x18\x03 \x01(\tR\bwalletId\x12(\n" +
+	"\x06amount\x18\x04 \x01(\v2\x10.wallet.v1.MoneyR\x06amount\"3\n" +
+	"\fHoldResponse\x12#\n" +
+	"\x04hold\x18\x01 \x01(\v2\x0f.wallet.v1.HoldR\x04hold\"K\n" +
+	"\x0eCaptureRequest\x12\x17\n" +
+	"\ahold_id\x18\x01 \x01(\tR\x06holdId\x12 \n" +
+	"\fto_wallet_id\x18\x02 \x01(\tR\n" +
+	"toWalletId\"6\n" +
+	"\x0fCaptureResponse\x12#\n" +
+	"\x04hold\x18\x01 \x01(\v2\x0f.wallet.v1.HoldR\x04hold\")\n" +
+	"\x0eReleaseRequest\x12\x17\n" +
+	"\ahold_id\x18\x01 \x01(\tR\x06holdId\"6\n" +
+	"\x0fReleaseResponse\x12#\n" +
+	"\x04hold\x18\x01 \x01(\v2\x0f.wallet.v1.HoldR\x04hold\"4\n" +
+	"\x15GetWalletOwnerRequest\x12\x1b\n" +
+	"\twallet_id\x18\x01 \x01(\tR\bwalletId\"P\n" +
+	"\x16GetWalletOwnerResponse\x12\x1b\n" +
+	"\twallet_id\x18\x01 \x01(\tR\bwalletId\x12\x19\n" +
+	"\bowner_id\x18\x02 \x01(\tR\aownerId*s\n" +
+	"\n" +
+	"HoldStatus\x12\x1b\n" +
+	"\x17HOLD_STATUS_UNSPECIFIED\x10\x00\x12\x14\n" +
+	"\x10HOLD_STATUS_HELD\x10\x01\x12\x18\n" +
+	"\x14HOLD_STATUS_CAPTURED\x10\x02\x12\x18\n" +
+	"\x14HOLD_STATUS_RELEASED\x10\x032\xfa\x02\n" +
 	"\rWalletService\x12O\n" +
 	"\fCreateWallet\x12\x1e.wallet.v1.CreateWalletRequest\x1a\x1f.wallet.v1.CreateWalletResponse\x12F\n" +
 	"\tGetWallet\x12\x1b.wallet.v1.GetWalletRequest\x1a\x1c.wallet.v1.GetWalletResponse\x12I\n" +
 	"\n" +
 	"GetBalance\x12\x1c.wallet.v1.GetBalanceRequest\x1a\x1d.wallet.v1.GetBalanceResponse\x12@\n" +
 	"\aDeposit\x12\x19.wallet.v1.DepositRequest\x1a\x1a.wallet.v1.DepositResponse\x12C\n" +
-	"\bTransfer\x12\x1a.wallet.v1.TransferRequest\x1a\x1b.wallet.v1.TransferResponseB\x97\x01\n" +
+	"\bTransfer\x12\x1a.wallet.v1.TransferRequest\x1a\x1b.wallet.v1.TransferResponse2\xa1\x02\n" +
+	"\vHoldService\x127\n" +
+	"\x04Hold\x12\x16.wallet.v1.HoldRequest\x1a\x17.wallet.v1.HoldResponse\x12@\n" +
+	"\aCapture\x12\x19.wallet.v1.CaptureRequest\x1a\x1a.wallet.v1.CaptureResponse\x12@\n" +
+	"\aRelease\x12\x19.wallet.v1.ReleaseRequest\x1a\x1a.wallet.v1.ReleaseResponse\x12U\n" +
+	"\x0eGetWalletOwner\x12 .wallet.v1.GetWalletOwnerRequest\x1a!.wallet.v1.GetWalletOwnerResponseB\x97\x01\n" +
 	"\rcom.wallet.v1B\vWalletProtoP\x01Z4github.com/sharukhh69/payment/gen/wallet/v1;walletv1\xa2\x02\x03WXX\xaa\x02\tWallet.V1\xca\x02\tWallet\\V1\xe2\x02\x15Wallet\\V1\\GPBMetadata\xea\x02\n" +
 	"Wallet::V1b\x06proto3"
 
@@ -768,48 +1368,75 @@ func file_wallet_v1_wallet_proto_rawDescGZIP() []byte {
 	return file_wallet_v1_wallet_proto_rawDescData
 }
 
-var file_wallet_v1_wallet_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
+var file_wallet_v1_wallet_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_wallet_v1_wallet_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
 var file_wallet_v1_wallet_proto_goTypes = []any{
-	(*Money)(nil),                 // 0: wallet.v1.Money
-	(*Wallet)(nil),                // 1: wallet.v1.Wallet
-	(*CreateWalletRequest)(nil),   // 2: wallet.v1.CreateWalletRequest
-	(*CreateWalletResponse)(nil),  // 3: wallet.v1.CreateWalletResponse
-	(*GetWalletRequest)(nil),      // 4: wallet.v1.GetWalletRequest
-	(*GetWalletResponse)(nil),     // 5: wallet.v1.GetWalletResponse
-	(*GetBalanceRequest)(nil),     // 6: wallet.v1.GetBalanceRequest
-	(*GetBalanceResponse)(nil),    // 7: wallet.v1.GetBalanceResponse
-	(*DepositRequest)(nil),        // 8: wallet.v1.DepositRequest
-	(*DepositResponse)(nil),       // 9: wallet.v1.DepositResponse
-	(*TransferRequest)(nil),       // 10: wallet.v1.TransferRequest
-	(*TransferResponse)(nil),      // 11: wallet.v1.TransferResponse
-	(*timestamppb.Timestamp)(nil), // 12: google.protobuf.Timestamp
+	(HoldStatus)(0),                // 0: wallet.v1.HoldStatus
+	(*Money)(nil),                  // 1: wallet.v1.Money
+	(*Wallet)(nil),                 // 2: wallet.v1.Wallet
+	(*CreateWalletRequest)(nil),    // 3: wallet.v1.CreateWalletRequest
+	(*CreateWalletResponse)(nil),   // 4: wallet.v1.CreateWalletResponse
+	(*GetWalletRequest)(nil),       // 5: wallet.v1.GetWalletRequest
+	(*GetWalletResponse)(nil),      // 6: wallet.v1.GetWalletResponse
+	(*GetBalanceRequest)(nil),      // 7: wallet.v1.GetBalanceRequest
+	(*GetBalanceResponse)(nil),     // 8: wallet.v1.GetBalanceResponse
+	(*DepositRequest)(nil),         // 9: wallet.v1.DepositRequest
+	(*DepositResponse)(nil),        // 10: wallet.v1.DepositResponse
+	(*TransferRequest)(nil),        // 11: wallet.v1.TransferRequest
+	(*TransferResponse)(nil),       // 12: wallet.v1.TransferResponse
+	(*Hold)(nil),                   // 13: wallet.v1.Hold
+	(*HoldRequest)(nil),            // 14: wallet.v1.HoldRequest
+	(*HoldResponse)(nil),           // 15: wallet.v1.HoldResponse
+	(*CaptureRequest)(nil),         // 16: wallet.v1.CaptureRequest
+	(*CaptureResponse)(nil),        // 17: wallet.v1.CaptureResponse
+	(*ReleaseRequest)(nil),         // 18: wallet.v1.ReleaseRequest
+	(*ReleaseResponse)(nil),        // 19: wallet.v1.ReleaseResponse
+	(*GetWalletOwnerRequest)(nil),  // 20: wallet.v1.GetWalletOwnerRequest
+	(*GetWalletOwnerResponse)(nil), // 21: wallet.v1.GetWalletOwnerResponse
+	(*timestamppb.Timestamp)(nil),  // 22: google.protobuf.Timestamp
 }
 var file_wallet_v1_wallet_proto_depIdxs = []int32{
-	12, // 0: wallet.v1.Wallet.create_time:type_name -> google.protobuf.Timestamp
-	1,  // 1: wallet.v1.CreateWalletResponse.wallet:type_name -> wallet.v1.Wallet
-	1,  // 2: wallet.v1.GetWalletResponse.wallet:type_name -> wallet.v1.Wallet
-	0,  // 3: wallet.v1.GetBalanceResponse.balance:type_name -> wallet.v1.Money
-	0,  // 4: wallet.v1.DepositRequest.amount:type_name -> wallet.v1.Money
-	0,  // 5: wallet.v1.DepositResponse.amount:type_name -> wallet.v1.Money
-	12, // 6: wallet.v1.DepositResponse.create_time:type_name -> google.protobuf.Timestamp
-	0,  // 7: wallet.v1.TransferRequest.amount:type_name -> wallet.v1.Money
-	0,  // 8: wallet.v1.TransferResponse.amount:type_name -> wallet.v1.Money
-	12, // 9: wallet.v1.TransferResponse.create_time:type_name -> google.protobuf.Timestamp
-	2,  // 10: wallet.v1.WalletService.CreateWallet:input_type -> wallet.v1.CreateWalletRequest
-	4,  // 11: wallet.v1.WalletService.GetWallet:input_type -> wallet.v1.GetWalletRequest
-	6,  // 12: wallet.v1.WalletService.GetBalance:input_type -> wallet.v1.GetBalanceRequest
-	8,  // 13: wallet.v1.WalletService.Deposit:input_type -> wallet.v1.DepositRequest
-	10, // 14: wallet.v1.WalletService.Transfer:input_type -> wallet.v1.TransferRequest
-	3,  // 15: wallet.v1.WalletService.CreateWallet:output_type -> wallet.v1.CreateWalletResponse
-	5,  // 16: wallet.v1.WalletService.GetWallet:output_type -> wallet.v1.GetWalletResponse
-	7,  // 17: wallet.v1.WalletService.GetBalance:output_type -> wallet.v1.GetBalanceResponse
-	9,  // 18: wallet.v1.WalletService.Deposit:output_type -> wallet.v1.DepositResponse
-	11, // 19: wallet.v1.WalletService.Transfer:output_type -> wallet.v1.TransferResponse
-	15, // [15:20] is the sub-list for method output_type
-	10, // [10:15] is the sub-list for method input_type
-	10, // [10:10] is the sub-list for extension type_name
-	10, // [10:10] is the sub-list for extension extendee
-	0,  // [0:10] is the sub-list for field type_name
+	22, // 0: wallet.v1.Wallet.create_time:type_name -> google.protobuf.Timestamp
+	2,  // 1: wallet.v1.CreateWalletResponse.wallet:type_name -> wallet.v1.Wallet
+	2,  // 2: wallet.v1.GetWalletResponse.wallet:type_name -> wallet.v1.Wallet
+	1,  // 3: wallet.v1.GetBalanceResponse.balance:type_name -> wallet.v1.Money
+	1,  // 4: wallet.v1.DepositRequest.amount:type_name -> wallet.v1.Money
+	1,  // 5: wallet.v1.DepositResponse.amount:type_name -> wallet.v1.Money
+	22, // 6: wallet.v1.DepositResponse.create_time:type_name -> google.protobuf.Timestamp
+	1,  // 7: wallet.v1.TransferRequest.amount:type_name -> wallet.v1.Money
+	1,  // 8: wallet.v1.TransferResponse.amount:type_name -> wallet.v1.Money
+	22, // 9: wallet.v1.TransferResponse.create_time:type_name -> google.protobuf.Timestamp
+	1,  // 10: wallet.v1.Hold.amount:type_name -> wallet.v1.Money
+	0,  // 11: wallet.v1.Hold.status:type_name -> wallet.v1.HoldStatus
+	22, // 12: wallet.v1.Hold.create_time:type_name -> google.protobuf.Timestamp
+	22, // 13: wallet.v1.Hold.settle_time:type_name -> google.protobuf.Timestamp
+	1,  // 14: wallet.v1.HoldRequest.amount:type_name -> wallet.v1.Money
+	13, // 15: wallet.v1.HoldResponse.hold:type_name -> wallet.v1.Hold
+	13, // 16: wallet.v1.CaptureResponse.hold:type_name -> wallet.v1.Hold
+	13, // 17: wallet.v1.ReleaseResponse.hold:type_name -> wallet.v1.Hold
+	3,  // 18: wallet.v1.WalletService.CreateWallet:input_type -> wallet.v1.CreateWalletRequest
+	5,  // 19: wallet.v1.WalletService.GetWallet:input_type -> wallet.v1.GetWalletRequest
+	7,  // 20: wallet.v1.WalletService.GetBalance:input_type -> wallet.v1.GetBalanceRequest
+	9,  // 21: wallet.v1.WalletService.Deposit:input_type -> wallet.v1.DepositRequest
+	11, // 22: wallet.v1.WalletService.Transfer:input_type -> wallet.v1.TransferRequest
+	14, // 23: wallet.v1.HoldService.Hold:input_type -> wallet.v1.HoldRequest
+	16, // 24: wallet.v1.HoldService.Capture:input_type -> wallet.v1.CaptureRequest
+	18, // 25: wallet.v1.HoldService.Release:input_type -> wallet.v1.ReleaseRequest
+	20, // 26: wallet.v1.HoldService.GetWalletOwner:input_type -> wallet.v1.GetWalletOwnerRequest
+	4,  // 27: wallet.v1.WalletService.CreateWallet:output_type -> wallet.v1.CreateWalletResponse
+	6,  // 28: wallet.v1.WalletService.GetWallet:output_type -> wallet.v1.GetWalletResponse
+	8,  // 29: wallet.v1.WalletService.GetBalance:output_type -> wallet.v1.GetBalanceResponse
+	10, // 30: wallet.v1.WalletService.Deposit:output_type -> wallet.v1.DepositResponse
+	12, // 31: wallet.v1.WalletService.Transfer:output_type -> wallet.v1.TransferResponse
+	15, // 32: wallet.v1.HoldService.Hold:output_type -> wallet.v1.HoldResponse
+	17, // 33: wallet.v1.HoldService.Capture:output_type -> wallet.v1.CaptureResponse
+	19, // 34: wallet.v1.HoldService.Release:output_type -> wallet.v1.ReleaseResponse
+	21, // 35: wallet.v1.HoldService.GetWalletOwner:output_type -> wallet.v1.GetWalletOwnerResponse
+	27, // [27:36] is the sub-list for method output_type
+	18, // [18:27] is the sub-list for method input_type
+	18, // [18:18] is the sub-list for extension type_name
+	18, // [18:18] is the sub-list for extension extendee
+	0,  // [0:18] is the sub-list for field type_name
 }
 
 func init() { file_wallet_v1_wallet_proto_init() }
@@ -822,13 +1449,14 @@ func file_wallet_v1_wallet_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_wallet_v1_wallet_proto_rawDesc), len(file_wallet_v1_wallet_proto_rawDesc)),
-			NumEnums:      0,
-			NumMessages:   12,
+			NumEnums:      1,
+			NumMessages:   21,
 			NumExtensions: 0,
-			NumServices:   1,
+			NumServices:   2,
 		},
 		GoTypes:           file_wallet_v1_wallet_proto_goTypes,
 		DependencyIndexes: file_wallet_v1_wallet_proto_depIdxs,
+		EnumInfos:         file_wallet_v1_wallet_proto_enumTypes,
 		MessageInfos:      file_wallet_v1_wallet_proto_msgTypes,
 	}.Build()
 	File_wallet_v1_wallet_proto = out.File

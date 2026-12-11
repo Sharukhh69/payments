@@ -68,6 +68,7 @@ func main() {
 		Logger:      logger,
 		Verifier:    verifier,
 		AuthURL:     cfg.AuthURL,
+		TransferURL: cfg.TransferURL,
 		Wallet:      walletClient,
 		IPLimiter:   gateway.NewLimiter(rdb, "rl:ip", cfg.IPRateLimit, time.Minute),
 		UserLimiter: gateway.NewLimiter(rdb, "rl:user", cfg.UserRateLimit, time.Minute),
