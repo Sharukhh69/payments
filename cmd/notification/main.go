@@ -1,0 +1,181 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+
+	"github.com/sharukhh69/payment/internal/auth/authclient"
+	"github.com/sharukhh69/payment/internal/notification"
+	"github.com/sharukhh69/payment/internal/platform/httpx"
+	"github.com/sharukhh69/payment/internal/platform/logging"
+	"github.com/sharukhh69/payment/internal/platform/natsx"
+	"github.com/sharukhh69/payment/internal/platform/postgres"
+	"github.com/sharukhh69/payment/internal/transfer/transferevents"
+	"github.com/sharukhh69/payment/internal/wallet/walletclient"
+	"github.com/sharukhh69/payment/internal/wallet/walletevents"
+)
+
+var version = "dev"
+
+func main() {
+	cfg, err := notification.LoadConfig(os.LookupEnv)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "invalid configuration:\n%v\n", err)
+		os.Exit(1)
+	}
+
+	logger := logging.New(logging.Options{
+		Service: "notification",
+		Version: version,
+		Level:   cfg.LogLevel,
+		Format:  cfg.LogFormat,
+	})
+
+	ctx, stop := signal.NotifyContext(
+		context.Background(),
+		os.Interrupt,
+		syscall.SIGTERM,
+	)
+	defer stop()
+
+	pool, err := postgres.NewPool(ctx, cfg.DatabaseURL, cfg.DBMaxConns)
+	if err != nil {
+		logger.Error("failed to connect to postgres", "err", err)
+		os.Exit(1)
+	}
+
+	nc, js, err := natsx.Connect(cfg.NATSURL, "notification", logger)
+	if err != nil {
+		logger.Error("failed to connect to nats", "err", err)
+		os.Exit(1)
+	}
+
+	transferStream, err := natsx.EnsureStream(ctx, js, transferevents.StreamConfig(cfg.NATSReplicas), logger)
+	if err != nil {
+		logger.Error("failed to ensure transfer stream", "err", err)
+		os.Exit(1)
+	}
+	walletStream, err := natsx.EnsureStream(ctx, js, walletevents.StreamConfig(cfg.NATSReplicas), logger)
+	if err != nil {
+		logger.Error("failed to ensure wallet stream", "err", err)
+		os.Exit(1)
+	}
+	if _, err := natsx.EnsureStream(ctx, js, notification.DLQStreamConfig(cfg.NATSReplicas), logger); err != nil {
+		logger.Error("failed to ensure notification dlq stream", "err", err)
+		os.Exit(1)
+	}
+
+	authClient, err := authclient.New(
+		cfg.AuthAddr,
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+	)
+	if err != nil {
+		logger.Error("failed to create auth gRPC client", "err", err, "addr", cfg.AuthAddr)
+		os.Exit(1)
+	}
+
+	walletClient, err := walletclient.New(
+		cfg.WalletAddr,
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+	)
+	if err != nil {
+		logger.Error("failed to create wallet gRPC client", "err", err, "addr", cfg.WalletAddr)
+		os.Exit(1)
+	}
+
+	store := notification.NewPostgresStore(pool)
+	sender := notification.NewSMTPSender(cfg.SMTPHost, cfg.SMTPPort, cfg.SMTPFrom, cfg.SMTPTimeout)
+	svc := notification.NewService(
+		store,
+		notification.NewGRPCUserLookup(authClient),
+		notification.NewGRPCWalletOwnerLookup(walletClient.Hold),
+		sender,
+		logger,
+	)
+
+	consumer := notification.NewConsumer(
+		svc,
+		store,
+		js,
+		logger,
+		cfg.MaxRetries,
+		cfg.RetryBaseDelay,
+		cfg.RetryMaxDelay,
+	)
+
+	ccTransfer, err := consumer.StartStreamConsumer(ctx, transferStream, "notification-transfer")
+	if err != nil {
+		logger.Error("failed to start transfer consumer", "err", err)
+		os.Exit(1)
+	}
+	ccWallet, err := consumer.StartStreamConsumer(ctx, walletStream, "notification-wallet")
+	if err != nil {
+		logger.Error("failed to start wallet consumer", "err", err)
+		os.Exit(1)
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		_ = httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	})
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		pingCtx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+
+		if err := pool.Ping(pingCtx); err != nil {
+			logger.WarnContext(r.Context(), "readiness check failed", "err", err)
+			_ = httpx.WriteJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "unavailable"})
+			return
+		}
+		_ = httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "ready"})
+	})
+	notification.NewHandler(svc).RegisterRoutes(mux)
+	mux.HandleFunc("/", httpx.NotFound)
+
+	srv := &http.Server{
+		Addr: cfg.HTTPAddr,
+		Handler: httpx.Chain(
+			mux,
+			httpx.RequestID,
+			httpx.AccessLog(logger),
+			httpx.Recover(logger),
+		),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+
+	go func() {
+		logger.Info("notification service listening", "addr", srv.Addr, "env", cfg.Env)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logger.Error("http server failed", "err", err)
+			os.Exit(1)
+		}
+	}()
+
+	<-ctx.Done()
+
+	logger.Info("shutting down gracefully")
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+	defer cancel()
+
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		logger.Error("http shutdown failed", "err", err)
+	}
+
+	ccTransfer.Stop()
+	ccWallet.Stop()
+	_ = authClient.Close()
+	_ = walletClient.Close()
+	nc.Close()
+	pool.Close()
+	logger.Info("notification service stopped")
+}

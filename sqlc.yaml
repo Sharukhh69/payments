@@ -48,3 +48,29 @@ sql:
         emit_empty_slices: true
         emit_enum_valid_method: true
         overrides: *pg_overrides
+
+  - engine: "postgresql"
+    queries: "db/transfer/queries"
+    schema: "db/transfer/migrations"
+    gen:
+      go:
+        package: "transferdb"
+        out: "internal/transfer/transferdb"
+        sql_package: "pgx/v5"
+        emit_json_tags: true
+        emit_empty_slices: true
+        emit_enum_valid_method: true
+        overrides: *pg_overrides
+
+  - engine: "postgresql"
+    queries: "db/notification/queries"
+    schema: "db/notification/migrations"
+    gen:
+      go:
+        package: "notificationdb"
+        out: "internal/notification/notificationdb"
+        sql_package: "pgx/v5"
+        emit_json_tags: true
+        emit_empty_slices: true
+        emit_enum_valid_method: true
+        overrides: *pg_overrides

@@ -1,0 +1,23 @@
+syntax = "proto3";
+
+package auth.v1;
+
+import "google/protobuf/timestamp.proto";
+
+message User {
+  string id = 1;
+  string email = 2;
+  google.protobuf.Timestamp create_time = 3;
+}
+
+message GetUserRequest {
+  string user_id = 1;
+}
+
+message GetUserResponse {
+  User user = 1;
+}
+
+service AuthService {
+  rpc GetUser(GetUserRequest) returns (GetUserResponse);
+}

@@ -3,7 +3,7 @@ MIGRATIONS_DIR ?= db/$(SERVICE)/migrations
 DB_URL ?= postgres://payments:payments@localhost:5432/$(SERVICE)?sslmode=disable
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 
-.PHONY: migrate-up migrate-down migrate-version migrate-new sqlc buf-lint buf-breaking generate keys test test-race build run-wallet run-auth run-gateway run-eventlog
+.PHONY: migrate-up migrate-down migrate-version migrate-new sqlc buf-lint buf-breaking generate keys test test-race build run-wallet run-auth run-gateway run-eventlog run-notification
 
 migrate-up:
 	migrate -path $(MIGRATIONS_DIR) -database "$(DB_URL)" up
@@ -55,3 +55,6 @@ run-gateway:
 
 run-eventlog:
 	go run ./cmd/eventlog
+
+run-notification:
+	NOTIFICATION_DATABASE_URL="postgres://payments:payments@localhost:5432/notification?sslmode=disable" go run -ldflags "-X main.version=$(VERSION)" ./cmd/notification

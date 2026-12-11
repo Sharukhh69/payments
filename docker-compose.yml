@@ -31,5 +31,12 @@ services:
       - "4222:4222"
       - "8222:8222"
 
+  mailpit:
+    image: axllent/mailpit:latest
+    container_name: payments-mailpit
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+
 volumes:
   pgdata:

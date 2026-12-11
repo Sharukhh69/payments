@@ -5,14 +5,22 @@ import (
 	"crypto/ed25519"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
+	"google.golang.org/grpc/health"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/grpc/reflection"
+
+	authv1 "github.com/sharukhh69/payment/gen/auth/v1"
 	"github.com/sharukhh69/payment/internal/auth"
 	"github.com/sharukhh69/payment/internal/platform/authn"
+	"github.com/sharukhh69/payment/internal/platform/grpcx"
 	"github.com/sharukhh69/payment/internal/platform/httpx"
 	"github.com/sharukhh69/payment/internal/platform/logging"
 	"github.com/sharukhh69/payment/internal/platform/postgres"
@@ -103,6 +111,24 @@ func main() {
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
+	grpcLis, err := net.Listen("tcp", cfg.GRPCAddr)
+	if err != nil {
+		logger.Error("failed to listen grpc", "addr", cfg.GRPCAddr, "err", err)
+		os.Exit(1)
+	}
+
+	grpcSrv := grpcx.NewServer(logger)
+	authv1.RegisterAuthServiceServer(grpcSrv, auth.NewGRPCServer(svc))
+
+	healthSrv := health.NewServer()
+	healthSrv.SetServingStatus("", healthpb.HealthCheckResponse_SERVING)
+	healthSrv.SetServingStatus(authv1.AuthService_ServiceDesc.ServiceName, healthpb.HealthCheckResponse_SERVING)
+	healthpb.RegisterHealthServer(grpcSrv, healthSrv)
+
+	if cfg.Env == "development" {
+		reflection.Register(grpcSrv)
+	}
+
 	go func() {
 		logger.Info("auth service listening", "addr", srv.Addr, "env", cfg.Env)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
@@ -111,9 +137,18 @@ func main() {
 		}
 	}()
 
+	go func() {
+		logger.Info("auth grpc listening", "addr", cfg.GRPCAddr, "env", cfg.Env)
+		if err := grpcSrv.Serve(grpcLis); err != nil {
+			logger.Error("grpc server failed", "err", err)
+			os.Exit(1)
+		}
+	}()
+
 	<-ctx.Done()
 
 	logger.Info("shutting down gracefully")
+	healthSrv.Shutdown()
 
 	shutdownCtx, cancel := context.WithTimeout(
 		context.Background(),
@@ -121,9 +156,19 @@ func main() {
 	)
 	defer cancel()
 
-	if err := srv.Shutdown(shutdownCtx); err != nil {
-		logger.Error("shutdown failed", "err", err)
-	}
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		if err := srv.Shutdown(shutdownCtx); err != nil {
+			logger.Error("shutdown failed", "err", err)
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		grpcx.Shutdown(shutdownCtx, grpcSrv)
+	}()
+	wg.Wait()
 
 	pool.Close()
 	logger.Info("server stopped")
