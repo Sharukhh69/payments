@@ -134,13 +134,19 @@ func main() {
 
 	grpcSrv := grpcx.NewServer(
 		logger,
-		authn.UnaryInterceptor(verifier, healthpb.Health_ServiceDesc.ServiceName),
+		authn.UnaryInterceptor(
+			verifier,
+			healthpb.Health_ServiceDesc.ServiceName,
+			walletv1.HoldService_ServiceDesc.ServiceName,
+		),
 	)
 	walletv1.RegisterWalletServiceServer(grpcSrv, wallet.NewGRPCServer(svc, idemStore))
+	walletv1.RegisterHoldServiceServer(grpcSrv, wallet.NewHoldGRPCServer(store))
 
 	healthSrv := health.NewServer()
 	healthSrv.SetServingStatus("", healthpb.HealthCheckResponse_SERVING)
 	healthSrv.SetServingStatus(walletv1.WalletService_ServiceDesc.ServiceName, healthpb.HealthCheckResponse_SERVING)
+	healthSrv.SetServingStatus(walletv1.HoldService_ServiceDesc.ServiceName, healthpb.HealthCheckResponse_SERVING)
 	healthpb.RegisterHealthServer(grpcSrv, healthSrv)
 
 	if cfg.Env == "development" {

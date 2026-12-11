@@ -18,6 +18,7 @@ type gatewayConfig struct {
 	LogLevel         slog.Level
 	LogFormat        string
 	AuthURL          *url.URL
+	TransferURL      *url.URL
 	WalletAddr       string
 	RedisURL         string
 	JWTPublicKeyFile string
@@ -42,6 +43,15 @@ func loadConfig() (gatewayConfig, error) {
 
 	defaultAuthURL, _ := url.Parse("http://localhost:8082")
 	authURL := config.Parse(env, "GATEWAY_AUTH_URL", defaultAuthURL, func(s string) (*url.URL, error) {
+		u, err := url.Parse(s)
+		if err != nil || u.Scheme == "" || u.Host == "" {
+			return nil, os.ErrInvalid
+		}
+		return u, nil
+	})
+
+	defaultTransferURL, _ := url.Parse("http://localhost:8083")
+	transferURL := config.Parse(env, "GATEWAY_TRANSFER_URL", defaultTransferURL, func(s string) (*url.URL, error) {
 		u, err := url.Parse(s)
 		if err != nil || u.Scheme == "" || u.Host == "" {
 			return nil, os.ErrInvalid
@@ -75,6 +85,7 @@ func loadConfig() (gatewayConfig, error) {
 		LogLevel:         config.Parse(env, "GATEWAY_LOG_LEVEL", slog.LevelInfo, logging.ParseLevel),
 		LogFormat:        env.OneOf("GATEWAY_LOG_FORMAT", defaultLogFormat, "text", "json"),
 		AuthURL:          authURL,
+		TransferURL:      transferURL,
 		WalletAddr:       env.String("GATEWAY_WALLET_ADDR", "localhost:9081"),
 		RedisURL:         env.String("GATEWAY_REDIS_URL", "redis://localhost:6379/0"),
 		JWTPublicKeyFile: env.Required("GATEWAY_JWT_PUBLIC_KEY_FILE"),

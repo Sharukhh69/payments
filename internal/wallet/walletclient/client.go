@@ -35,7 +35,10 @@ const serviceConfigJSON = `{
 		{
 			"name": [
 				{"service": "wallet.v1.WalletService", "method": "Deposit"},
-				{"service": "wallet.v1.WalletService", "method": "Transfer"}
+				{"service": "wallet.v1.WalletService", "method": "Transfer"},
+				{"service": "wallet.v1.HoldService", "method": "Hold"},
+				{"service": "wallet.v1.HoldService", "method": "Capture"},
+				{"service": "wallet.v1.HoldService", "method": "Release"}
 			],
 			"retryPolicy": {
 				"maxAttempts": 3,
@@ -48,15 +51,16 @@ const serviceConfigJSON = `{
 	]
 }`
 
-// Client wraps a typed walletv1.WalletServiceClient and its underlying gRPC connection.
+// Client wraps typed WalletService and HoldService gRPC clients and their connection.
 type Client struct {
 	walletv1.WalletServiceClient
+	Hold walletv1.HoldServiceClient
 	conn *grpc.ClientConn
 }
 
-// New dials target and returns a configured WalletService client with
-// round-robin load balancing, retries, request-ID propagation, and a default
-// 3-second per-call deadline.
+// New dials target and returns a configured WalletService + HoldService client
+// with round-robin load balancing, retries, request-ID propagation, and a
+// default 3-second per-call deadline.
 func New(target string, opts ...grpc.DialOption) (*Client, error) {
 	baseOpts := []grpc.DialOption{
 		grpc.WithDefaultServiceConfig(serviceConfigJSON),
@@ -74,6 +78,7 @@ func New(target string, opts ...grpc.DialOption) (*Client, error) {
 
 	return &Client{
 		WalletServiceClient: walletv1.NewWalletServiceClient(conn),
+		Hold:                walletv1.NewHoldServiceClient(conn),
 		conn:                conn,
 	}, nil
 }

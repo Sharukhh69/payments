@@ -22,9 +22,10 @@ import (
 )
 
 const (
-	maxBodyBytes  = 64 << 10 // 64 KB
-	authTimeout   = 5 * time.Second
-	walletTimeout = 3 * time.Second
+	maxBodyBytes    = 64 << 10 // 64 KB
+	authTimeout     = 5 * time.Second
+	transferTimeout = 5 * time.Second
+	walletTimeout   = 3 * time.Second
 )
 
 // Options configures the API Gateway HTTP handler.
@@ -32,6 +33,7 @@ type Options struct {
 	Logger       *slog.Logger
 	Verifier     *authn.Verifier
 	AuthURL      *url.URL
+	TransferURL  *url.URL
 	Wallet       *walletclient.Client
 	IPLimiter    *Limiter
 	UserLimiter  *Limiter
@@ -43,27 +45,37 @@ type Options struct {
 func New(opts Options) http.Handler {
 	authProxy := NewAuthProxy(opts.AuthURL, opts.Logger)
 
-	withAuthTimeout := func(next http.Handler) http.Handler {
+	withHopTimeout := func(timeout time.Duration, next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Body != nil {
 				r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
 			}
-			ctx, cancel := context.WithTimeout(r.Context(), authTimeout)
+			ctx, cancel := context.WithTimeout(r.Context(), timeout)
 			defer cancel()
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
 	}
 
 	publicAuth := httpx.Chain(
-		withAuthTimeout(authProxy),
+		withHopTimeout(authTimeout, authProxy),
 		opts.IPLimiter.Middleware(ClientIP, opts.Logger),
 	)
 
 	privateAuth := httpx.Chain(
-		withAuthTimeout(authProxy),
+		withHopTimeout(authTimeout, authProxy),
 		authn.Require(opts.Verifier),
 		opts.UserLimiter.Middleware(UserID, opts.Logger),
 	)
+
+	if opts.TransferURL != nil {
+		transferProxy := NewServiceProxy(opts.TransferURL, "transfer", opts.Logger)
+		privateTransfer := httpx.Chain(
+			withHopTimeout(transferTimeout, transferProxy),
+			authn.Require(opts.Verifier),
+			opts.UserLimiter.Middleware(UserID, opts.Logger),
+		)
+		_ = privateTransfer
+	}
 
 	walletChain := func(fn httpx.HandlerFunc) http.Handler {
 		return httpx.Chain(
