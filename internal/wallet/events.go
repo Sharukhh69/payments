@@ -19,7 +19,7 @@ func enqueueEvent(
 	aggregateID uuid.UUID,
 	data any,
 ) error {
-	ev, err := events.New(eventType, aggregateID, data)
+	ev, err := events.NewContext(ctx, eventType, aggregateID, data)
 	if err != nil {
 		return err
 	}

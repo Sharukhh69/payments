@@ -3,6 +3,8 @@ package logging
 import (
 	"context"
 	"log/slog"
+
+	"go.opentelemetry.io/otel/trace"
 )
 
 type ctxKey struct{}
@@ -28,10 +30,30 @@ func (h *contextHandler) Enabled(ctx context.Context, level slog.Level) bool {
 	return h.next.Enabled(ctx, level)
 }
 
+// TraceAttrs extracts trace_id and span_id attributes from ctx when a valid
+// OpenTelemetry span context is present.
+func TraceAttrs(ctx context.Context) []slog.Attr {
+	sc := trace.SpanContextFromContext(ctx)
+	if !sc.IsValid() {
+		return nil
+	}
+	return []slog.Attr{
+		slog.String("trace_id", sc.TraceID().String()),
+		slog.String("span_id", sc.SpanID().String()),
+	}
+}
+
 func (h *contextHandler) Handle(ctx context.Context, r slog.Record) error {
-	if attrs, ok := ctx.Value(ctxKey{}).([]slog.Attr); ok && len(attrs) > 0 {
+	traceAttrs := TraceAttrs(ctx)
+	ctxAttrs, _ := ctx.Value(ctxKey{}).([]slog.Attr)
+	if len(ctxAttrs) > 0 || len(traceAttrs) > 0 {
 		r = r.Clone()
-		r.AddAttrs(attrs...)
+		if len(ctxAttrs) > 0 {
+			r.AddAttrs(ctxAttrs...)
+		}
+		if len(traceAttrs) > 0 {
+			r.AddAttrs(traceAttrs...)
+		}
 	}
 	return h.next.Handle(ctx, r)
 }

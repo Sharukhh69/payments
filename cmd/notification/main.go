@@ -19,6 +19,7 @@ import (
 	"github.com/sharukhh69/payment/internal/platform/logging"
 	"github.com/sharukhh69/payment/internal/platform/natsx"
 	"github.com/sharukhh69/payment/internal/platform/postgres"
+	"github.com/sharukhh69/payment/internal/platform/telemetry"
 	"github.com/sharukhh69/payment/internal/transfer/transferevents"
 	"github.com/sharukhh69/payment/internal/wallet/walletclient"
 	"github.com/sharukhh69/payment/internal/wallet/walletevents"
@@ -46,6 +47,21 @@ func main() {
 		syscall.SIGTERM,
 	)
 	defer stop()
+
+	tp, err := telemetry.Init(ctx, telemetry.Options{
+		ServiceName:    "notification",
+		ServiceVersion: version,
+		Environment:    cfg.Env,
+		Enabled:        cfg.Telemetry.Enabled,
+		Endpoint:       cfg.Telemetry.Endpoint,
+		Protocol:       cfg.Telemetry.Protocol,
+		Insecure:       cfg.Telemetry.Insecure,
+		SampleRate:     cfg.Telemetry.SampleRate,
+	})
+	if err != nil {
+		logger.Error("failed to initialize telemetry", "err", err)
+		os.Exit(1)
+	}
 
 	pool, err := postgres.NewPool(ctx, cfg.DatabaseURL, cfg.DBMaxConns)
 	if err != nil {
@@ -146,6 +162,7 @@ func main() {
 		Handler: httpx.Chain(
 			mux,
 			httpx.RequestID,
+			httpx.Tracing("notification"),
 			httpx.AccessLog(logger),
 			httpx.Recover(logger),
 		),
@@ -177,5 +194,8 @@ func main() {
 	_ = walletClient.Close()
 	nc.Close()
 	pool.Close()
+	if err := tp.Shutdown(shutdownCtx); err != nil {
+		logger.Warn("telemetry shutdown failed", "err", err)
+	}
 	logger.Info("notification service stopped")
 }

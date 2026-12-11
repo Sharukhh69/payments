@@ -10,6 +10,8 @@ import (
 	"slices"
 	"time"
 
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+
 	"github.com/sharukhh69/payment/internal/platform/logging"
 )
 
@@ -60,6 +62,21 @@ func WithRequestID(ctx context.Context, incomingID string) (context.Context, str
 	ctx = context.WithValue(ctx, requestIDKey{}, id)
 	ctx = logging.With(ctx, slog.String("request_id", id))
 	return ctx, id
+}
+
+// Tracing wraps next with OpenTelemetry HTTP server instrumentation, extracting
+// incoming W3C traceparent/tracestate headers and starting a server span.
+func Tracing(serviceName string) Middleware {
+	return func(next http.Handler) http.Handler {
+		return otelhttp.NewHandler(next, serviceName,
+			otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string {
+				if r.Pattern != "" {
+					return r.Pattern
+				}
+				return r.Method + " " + r.URL.Path
+			}),
+		)
+	}
 }
 
 // RequestID validates an incoming X-Request-Id header (up to 64 [A-Za-z0-9_-] chars)

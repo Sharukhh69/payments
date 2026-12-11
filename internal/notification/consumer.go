@@ -10,8 +10,13 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/nats-io/nats.go/jetstream"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/sharukhh69/payment/internal/platform/events"
+	"github.com/sharukhh69/payment/internal/platform/telemetry"
 )
 
 // BackoffDelay computes exponential backoff with full/equal jitter for a 1-based attempt.
@@ -84,23 +89,45 @@ func NewConsumer(
 
 // HandleMessage processes a single JetStream message with retry/backoff and DLQ handoff.
 func (c *Consumer) HandleMessage(ctx context.Context, msg jetstream.Msg) {
+	msgCtx := telemetry.ExtractNATS(ctx, msg.Headers())
+	if !trace.SpanContextFromContext(msgCtx).IsValid() {
+		var env struct {
+			TraceParent string `json:"traceparent"`
+		}
+		if json.Unmarshal(msg.Data(), &env) == nil && env.TraceParent != "" {
+			msgCtx = telemetry.ContextFromTraceParent(msgCtx, env.TraceParent)
+		}
+	}
+
+	msgCtx, span := otel.Tracer("notification").Start(msgCtx, "notification.consume "+msg.Subject(),
+		trace.WithSpanKind(trace.SpanKindConsumer),
+		trace.WithAttributes(
+			attribute.String("messaging.system", "nats"),
+			attribute.String("messaging.destination.name", msg.Subject()),
+		),
+	)
+	defer span.End()
+
 	attempt := 1
 	if meta, err := msg.Metadata(); err == nil && meta != nil && meta.NumDelivered > 0 {
 		attempt = int(meta.NumDelivered)
 	}
 
-	err := c.svc.ProcessEvent(ctx, msg.Subject(), msg.Data())
+	err := c.svc.ProcessEvent(msgCtx, msg.Subject(), msg.Data())
 	if err == nil {
 		if ackErr := msg.Ack(); ackErr != nil && c.logger != nil {
-			c.logger.WarnContext(ctx, "failed to ack message", "subject", msg.Subject(), "err", ackErr)
+			c.logger.WarnContext(msgCtx, "failed to ack message", "subject", msg.Subject(), "err", ackErr)
 		}
 		return
 	}
 
+	span.RecordError(err)
+	span.SetStatus(codes.Error, err.Error())
+
 	if isPermanent(err) || attempt >= c.maxRetries {
-		if dlqErr := c.sendToDLQ(ctx, msg.Subject(), msg.Data(), attempt, err); dlqErr != nil {
+		if dlqErr := c.sendToDLQ(msgCtx, msg.Subject(), msg.Data(), attempt, err); dlqErr != nil {
 			if c.logger != nil {
-				c.logger.ErrorContext(ctx, "failed to persist/publish DLQ; naking",
+				c.logger.ErrorContext(msgCtx, "failed to persist/publish DLQ; naking",
 					"subject", msg.Subject(),
 					"attempt", attempt,
 					"dlq_err", dlqErr,
@@ -112,14 +139,14 @@ func (c *Consumer) HandleMessage(ctx context.Context, msg jetstream.Msg) {
 		}
 
 		if ackErr := msg.Ack(); ackErr != nil && c.logger != nil {
-			c.logger.WarnContext(ctx, "failed to ack message after DLQ handoff", "subject", msg.Subject(), "err", ackErr)
+			c.logger.WarnContext(msgCtx, "failed to ack message after DLQ handoff", "subject", msg.Subject(), "err", ackErr)
 		}
 		return
 	}
 
 	delay := BackoffDelay(attempt, c.baseDelay, c.maxDelay)
 	if c.logger != nil {
-		c.logger.WarnContext(ctx, "notification delivery failed; scheduling retry",
+		c.logger.WarnContext(msgCtx, "notification delivery failed; scheduling retry",
 			"subject", msg.Subject(),
 			"attempt", attempt,
 			"max_retries", c.maxRetries,
@@ -128,7 +155,7 @@ func (c *Consumer) HandleMessage(ctx context.Context, msg jetstream.Msg) {
 		)
 	}
 	if nakErr := msg.NakWithDelay(delay); nakErr != nil && c.logger != nil {
-		c.logger.WarnContext(ctx, "failed to nak message", "subject", msg.Subject(), "err", nakErr)
+		c.logger.WarnContext(msgCtx, "failed to nak message", "subject", msg.Subject(), "err", nakErr)
 	}
 }
 

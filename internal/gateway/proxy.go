@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"time"
 
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+
 	"github.com/sharukhh69/payment/internal/platform/httpx"
 )
 
@@ -30,7 +32,7 @@ func NewServiceProxy(target *url.URL, serviceName string, logger *slog.Logger) *
 	}
 
 	return &httputil.ReverseProxy{
-		Transport: transport,
+		Transport: otelhttp.NewTransport(transport),
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.In.Header.Del("X-Forwarded-For")
 			pr.In.Header.Del("X-Forwarded-Host")

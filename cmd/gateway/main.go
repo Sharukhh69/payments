@@ -17,6 +17,7 @@ import (
 	"github.com/sharukhh69/payment/internal/platform/authn"
 	"github.com/sharukhh69/payment/internal/platform/logging"
 	platformredis "github.com/sharukhh69/payment/internal/platform/redis"
+	"github.com/sharukhh69/payment/internal/platform/telemetry"
 	"github.com/sharukhh69/payment/internal/wallet/walletclient"
 )
 
@@ -48,6 +49,21 @@ func main() {
 		syscall.SIGTERM,
 	)
 	defer stop()
+
+	tp, err := telemetry.Init(ctx, telemetry.Options{
+		ServiceName:    "gateway",
+		ServiceVersion: version,
+		Environment:    cfg.Env,
+		Enabled:        cfg.Telemetry.Enabled,
+		Endpoint:       cfg.Telemetry.Endpoint,
+		Protocol:       cfg.Telemetry.Protocol,
+		Insecure:       cfg.Telemetry.Insecure,
+		SampleRate:     cfg.Telemetry.SampleRate,
+	})
+	if err != nil {
+		logger.Error("failed to initialize telemetry", "err", err)
+		os.Exit(1)
+	}
 
 	rdb, err := platformredis.NewClient(ctx, cfg.RedisURL, logger)
 	if err != nil {
@@ -106,6 +122,9 @@ func main() {
 	_ = walletClient.Close()
 	if rdb != nil {
 		_ = rdb.Close()
+	}
+	if err := tp.Shutdown(shutdownCtx); err != nil {
+		logger.Warn("telemetry shutdown failed", "err", err)
 	}
 	logger.Info("gateway stopped")
 }

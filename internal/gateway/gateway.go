@@ -124,6 +124,7 @@ func New(opts Options) http.Handler {
 	return httpx.Chain(
 		mux,
 		httpx.RequestID,
+		httpx.Tracing("gateway"),
 		httpx.AccessLog(opts.Logger),
 		httpx.Recover(opts.Logger),
 		CORS(opts.CORSOrigins),

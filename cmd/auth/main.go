@@ -24,6 +24,7 @@ import (
 	"github.com/sharukhh69/payment/internal/platform/httpx"
 	"github.com/sharukhh69/payment/internal/platform/logging"
 	"github.com/sharukhh69/payment/internal/platform/postgres"
+	"github.com/sharukhh69/payment/internal/platform/telemetry"
 )
 
 var version = "dev"
@@ -67,6 +68,21 @@ func main() {
 	)
 	defer stop()
 
+	tp, err := telemetry.Init(ctx, telemetry.Options{
+		ServiceName:    "auth",
+		ServiceVersion: version,
+		Environment:    cfg.Env,
+		Enabled:        cfg.Telemetry.Enabled,
+		Endpoint:       cfg.Telemetry.Endpoint,
+		Protocol:       cfg.Telemetry.Protocol,
+		Insecure:       cfg.Telemetry.Insecure,
+		SampleRate:     cfg.Telemetry.SampleRate,
+	})
+	if err != nil {
+		logger.Error("failed to initialize telemetry", "err", err)
+		os.Exit(1)
+	}
+
 	pool, err := postgres.NewPool(ctx, cfg.DatabaseURL, cfg.DBMaxConns)
 	if err != nil {
 		logger.Error("failed to connect to postgres", "err", err)
@@ -101,6 +117,7 @@ func main() {
 	handler := httpx.Chain(
 		mux,
 		httpx.RequestID,
+		httpx.Tracing("auth"),
 		httpx.AccessLog(logger),
 		httpx.Recover(logger),
 	)
@@ -171,5 +188,8 @@ func main() {
 	wg.Wait()
 
 	pool.Close()
+	if err := tp.Shutdown(shutdownCtx); err != nil {
+		logger.Warn("telemetry shutdown failed", "err", err)
+	}
 	logger.Info("server stopped")
 }

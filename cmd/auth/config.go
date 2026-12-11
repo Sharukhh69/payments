@@ -21,6 +21,7 @@ type authConfig struct {
 	JWTPrivateKeyFile string
 	AccessTokenTTL    time.Duration
 	RefreshTokenTTL   time.Duration
+	Telemetry         config.TelemetryConfig
 }
 
 func loadConfig() (authConfig, error) {
@@ -64,6 +65,7 @@ func loadConfig() (authConfig, error) {
 		JWTPrivateKeyFile: env.String("AUTH_JWT_PRIVATE_KEY_FILE", "secrets/jwt_private.pem"),
 		AccessTokenTTL:    accessTTL,
 		RefreshTokenTTL:   refreshTTL,
+		Telemetry:         env.Telemetry(),
 	}
 
 	if err := env.Err(); err != nil {

@@ -2,6 +2,7 @@ package outbox
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -10,7 +11,14 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
+
+	"github.com/sharukhh69/payment/internal/platform/telemetry"
 )
 
 const (
@@ -106,7 +114,7 @@ func (r *Relay) PublishBatch(ctx context.Context) (int, error) {
 
 	var publishedSeqs []int64
 	for _, row := range claimed {
-		if _, err := r.js.Publish(ctx, row.subject, row.payload, jetstream.WithMsgID(row.id.String())); err != nil {
+		if err := r.publishRow(ctx, row); err != nil {
 			if r.logger != nil {
 				r.logger.WarnContext(ctx, "outbox publish failed", "seq", row.seq, "id", row.id, "subject", row.subject, "err", err)
 			}
@@ -128,6 +136,39 @@ func (r *Relay) PublishBatch(ctx context.Context) (int, error) {
 		return 0, fmt.Errorf("commit outbox batch: %w", err)
 	}
 	return len(publishedSeqs), nil
+}
+
+func (r *Relay) publishRow(ctx context.Context, row outboxRow) error {
+	var envelope struct {
+		TraceParent string `json:"traceparent"`
+	}
+	_ = json.Unmarshal(row.payload, &envelope)
+
+	pubCtx := telemetry.ContextFromTraceParent(ctx, envelope.TraceParent)
+	pubCtx, span := otel.Tracer("outbox").Start(pubCtx, "outbox.publish "+row.subject,
+		trace.WithSpanKind(trace.SpanKindProducer),
+		trace.WithAttributes(
+			attribute.String("messaging.system", "nats"),
+			attribute.String("messaging.destination.name", row.subject),
+			attribute.String("messaging.message.id", row.id.String()),
+		),
+	)
+	defer span.End()
+
+	msg := &nats.Msg{
+		Subject: row.subject,
+		Data:    row.payload,
+		Header:  nats.Header{},
+	}
+	msg.Header.Set(jetstream.MsgIDHeader, row.id.String())
+	telemetry.InjectNATS(pubCtx, msg.Header)
+
+	if _, err := r.js.PublishMsg(pubCtx, msg); err != nil {
+		span.RecordError(err)
+		span.SetStatus(codes.Error, err.Error())
+		return err
+	}
+	return nil
 }
 
 // Run drains the outbox until ctx is canceled, waking on LISTEN outbox
