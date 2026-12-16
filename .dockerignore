@@ -1,0 +1,29 @@
+# Version control & CI
+.git
+.gitignore
+.github
+
+# Documentation
+*.md
+
+# Local binaries & test artifacts
+bin/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+
+# Local environment & secrets
+.env
+.env.*
+secrets/
+
+# Local compose, infra, and load testing
+docker-compose.yml
+docker-compose.*.yml
+deploy/
+loadtest/
+scripts/
