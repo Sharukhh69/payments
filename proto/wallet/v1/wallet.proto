@@ -111,6 +111,8 @@ message HoldResponse {
 message CaptureRequest {
   string hold_id = 1;
   string to_wallet_id = 2;
+  int64 target_amount_minor = 3;
+  string target_currency = 4;
 }
 
 message CaptureResponse {

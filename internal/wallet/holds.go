@@ -10,6 +10,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	walletv1 "github.com/sharukhh69/payment/gen/wallet/v1"
+	"github.com/sharukhh69/payment/internal/fx"
 	"github.com/sharukhh69/payment/internal/platform/apperr"
 	"github.com/sharukhh69/payment/internal/wallet/walletdb"
 	"github.com/sharukhh69/payment/internal/wallet/walletevents"
@@ -215,11 +216,21 @@ func (s *HoldGRPCServer) Capture(ctx context.Context, req *walletv1.CaptureReque
 	var ve apperr.ValidationError
 	holdID := parseUUIDField("hold_id", req.GetHoldId(), &ve)
 	toWalletID := parseUUIDField("to_wallet_id", req.GetToWalletId(), &ve)
+	reqTargetCurrency := req.GetTargetCurrency()
+	reqTargetAmount := req.GetTargetAmountMinor()
+	if reqTargetCurrency != "" && !fx.IsSupported(reqTargetCurrency) {
+		ve.Add("target_currency", fmt.Sprintf("unsupported currency %q", reqTargetCurrency))
+	}
+	if reqTargetAmount < 0 {
+		ve.Add("target_amount_minor", "must be positive")
+	}
 	if err := ve.Err(); err != nil {
 		return nil, err
 	}
 
 	var hold walletdb.Hold
+	var isFX bool
+	var fxFromCurr, fxToCurr string
 	err := s.store.inTx(ctx, func(q *walletdb.Queries) error {
 		locked, err := q.LockHold(ctx, holdID)
 		if err != nil {
@@ -257,9 +268,25 @@ func (s *HoldGRPCServer) Capture(ctx context.Context, req *walletv1.CaptureReque
 		if toAcct.Frozen {
 			return ErrAccountFrozen
 		}
-		if toAcct.Currency != locked.Currency {
+
+		targetCurrency := locked.Currency
+		targetAmount := locked.Amount
+		if reqTargetCurrency != "" && reqTargetCurrency != locked.Currency {
+			if reqTargetAmount <= 0 {
+				var cve apperr.ValidationError
+				cve.Add("target_amount_minor", "must be positive for cross-currency capture")
+				return cve.Err()
+			}
+			targetCurrency = reqTargetCurrency
+			targetAmount = reqTargetAmount
+			isFX = true
+			fxFromCurr = locked.Currency
+			fxToCurr = targetCurrency
+		}
+
+		if toAcct.Currency != targetCurrency {
 			var cve apperr.ValidationError
-			cve.Add("currency", fmt.Sprintf("receiver currency %s does not match hold currency %s", toAcct.Currency, locked.Currency))
+			cve.Add("currency", fmt.Sprintf("receiver currency %s does not match target currency %s", toAcct.Currency, targetCurrency))
 			return cve.Err()
 		}
 
@@ -271,22 +298,54 @@ func (s *HoldGRPCServer) Capture(ctx context.Context, req *walletv1.CaptureReque
 			return fmt.Errorf("get holds system account: %w", err)
 		}
 
-		posted, err := insertTransaction(ctx, q, PostTransactionParams{
-			Description: fmt.Sprintf("capture hold %s to wallet %s", holdID, toWalletID),
-			Entries: []EntryInput{
-				{
-					AccountID: holdsAcct.ID,
-					Direction: walletdb.EntryDirectionDebit,
-					Amount:    locked.Amount,
-					Currency:  locked.Currency,
-				},
-				{
-					AccountID: toWalletID,
+		entries := []EntryInput{
+			{
+				AccountID: holdsAcct.ID,
+				Direction: walletdb.EntryDirectionDebit,
+				Amount:    locked.Amount,
+				Currency:  locked.Currency,
+			},
+		}
+		if isFX {
+			fxSrc, err := q.GetSystemAccount(ctx, walletdb.GetSystemAccountParams{
+				Name:     "fx_clearing",
+				Currency: locked.Currency,
+			})
+			if err != nil {
+				return fmt.Errorf("get source fx_clearing account: %w", err)
+			}
+			fxDst, err := q.GetSystemAccount(ctx, walletdb.GetSystemAccountParams{
+				Name:     "fx_clearing",
+				Currency: targetCurrency,
+			})
+			if err != nil {
+				return fmt.Errorf("get target fx_clearing account: %w", err)
+			}
+			entries = append(entries,
+				EntryInput{
+					AccountID: fxSrc.ID,
 					Direction: walletdb.EntryDirectionCredit,
 					Amount:    locked.Amount,
 					Currency:  locked.Currency,
 				},
-			},
+				EntryInput{
+					AccountID: fxDst.ID,
+					Direction: walletdb.EntryDirectionDebit,
+					Amount:    targetAmount,
+					Currency:  targetCurrency,
+				},
+			)
+		}
+		entries = append(entries, EntryInput{
+			AccountID: toWalletID,
+			Direction: walletdb.EntryDirectionCredit,
+			Amount:    targetAmount,
+			Currency:  targetCurrency,
+		})
+
+		posted, err := insertTransaction(ctx, q, PostTransactionParams{
+			Description: fmt.Sprintf("capture hold %s to wallet %s", holdID, toWalletID),
+			Entries:     entries,
 		})
 		if err != nil {
 			return err
@@ -319,6 +378,9 @@ func (s *HoldGRPCServer) Capture(ctx context.Context, req *walletv1.CaptureReque
 		)
 	})
 	s.metrics.recordOp("capture", err)
+	if isFX {
+		s.metrics.recordFX(fxFromCurr, fxToCurr, err)
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -63,6 +63,12 @@ type Consumer struct {
 	maxRetries int
 	baseDelay  time.Duration
 	maxDelay   time.Duration
+	onEvent    func(ctx context.Context, subject string, data []byte)
+}
+
+// SetEventHook registers a callback invoked after an event is processed successfully.
+func (c *Consumer) SetEventHook(fn func(ctx context.Context, subject string, data []byte)) {
+	c.onEvent = fn
 }
 
 // SetMetrics attaches Prometheus consumer/DLQ metrics to Consumer.
@@ -121,6 +127,9 @@ func (c *Consumer) HandleMessage(ctx context.Context, msg jetstream.Msg) {
 
 	err := c.svc.ProcessEvent(msgCtx, msg.Subject(), msg.Data())
 	if err == nil {
+		if c.onEvent != nil {
+			c.onEvent(msgCtx, msg.Subject(), msg.Data())
+		}
 		if c.metrics != nil {
 			c.metrics.consumerTotal.WithLabelValues(msg.Subject(), "acked").Inc()
 		}

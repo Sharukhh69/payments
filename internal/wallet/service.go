@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/sharukhh69/payment/internal/fx"
 	"github.com/sharukhh69/payment/internal/platform/apperr"
 	"github.com/sharukhh69/payment/internal/wallet/walletdb"
 )
@@ -278,4 +279,103 @@ func (s *Service) Transfer(ctx context.Context, fromIDStr, toIDStr string, amoun
 	posted, err := s.store.Transfer(ctx, fromID, toID, amount.Amount, amount.Currency)
 	s.metrics.recordOp("transfer", err)
 	return posted, err
+}
+
+// FXTransferResult describes the posted ledger transaction and applied FX conversion.
+type FXTransferResult struct {
+	Posted       PostedTransaction
+	SourceAmount int64
+	SourceCurr   string
+	TargetAmount int64
+	TargetCurr   string
+	FXRate       string
+	RateMicros   int64
+}
+
+// TransferFX atomically moves money between two wallets, performing integer FX conversion
+// via fxProvider when their currencies differ.
+func (s *Service) TransferFX(ctx context.Context, fromIDStr, toIDStr string, amount Money, fxProvider fx.Provider) (FXTransferResult, error) {
+	var ve apperr.ValidationError
+
+	fromID, err := uuid.Parse(fromIDStr)
+	if err != nil || fromID == uuid.Nil {
+		ve.Add("from_wallet_id", "must be a valid non-nil UUID")
+	}
+	toID, err := uuid.Parse(toIDStr)
+	if err != nil || toID == uuid.Nil {
+		ve.Add("to_wallet_id", "must be a valid non-nil UUID")
+	}
+	if fromID != uuid.Nil && toID != uuid.Nil && fromID == toID {
+		ve.Add("to_wallet_id", "must be different from from_wallet_id")
+	}
+	if amount.Amount <= 0 || amount.Amount > maxDepositAmount {
+		ve.Add("amount", fmt.Sprintf("must be between 1 and %d", maxDepositAmount))
+	}
+	if !isValidCurrency(amount.Currency) {
+		ve.Add("currency", "must be a 3-letter uppercase ISO currency code")
+	}
+	if err := ve.Err(); err != nil {
+		return FXTransferResult{}, err
+	}
+
+	fromWallet, err := s.Wallet(ctx, fromID)
+	if err != nil {
+		return FXTransferResult{}, err
+	}
+	toWallet, err := (&Service{store: s.store}).Wallet(ctx, toID)
+	if err != nil {
+		return FXTransferResult{}, err
+	}
+
+	if fromWallet.Currency != amount.Currency {
+		ve.Add("currency", fmt.Sprintf("currency %s must match source wallet currency %s", amount.Currency, fromWallet.Currency))
+		return FXTransferResult{}, ve.Err()
+	}
+
+	if fromWallet.Currency == toWallet.Currency {
+		posted, err := s.store.Transfer(ctx, fromID, toID, amount.Amount, amount.Currency)
+		s.metrics.recordOp("transfer", err)
+		if err != nil {
+			return FXTransferResult{}, err
+		}
+		return FXTransferResult{
+			Posted:       posted,
+			SourceAmount: amount.Amount,
+			SourceCurr:   fromWallet.Currency,
+			TargetAmount: amount.Amount,
+			TargetCurr:   toWallet.Currency,
+			FXRate:       "1.000000",
+			RateMicros:   fx.RateScale,
+		}, nil
+	}
+
+	if fxProvider == nil {
+		fxProvider = fx.NewStaticProvider()
+	}
+	quote, err := fxProvider.Quote(ctx, fromWallet.Currency, toWallet.Currency)
+	if err != nil {
+		ve.Add("currency", err.Error())
+		return FXTransferResult{}, ve.Err()
+	}
+	targetAmount, err := quote.Convert(amount.Amount)
+	if err != nil {
+		ve.Add("amount", err.Error())
+		return FXTransferResult{}, ve.Err()
+	}
+
+	posted, err := s.store.TransferFX(ctx, fromID, toID, amount.Amount, fromWallet.Currency, targetAmount, toWallet.Currency, quote.FormatRate())
+	s.metrics.recordOp("transfer_fx", err)
+	s.metrics.recordFX(fromWallet.Currency, toWallet.Currency, err)
+	if err != nil {
+		return FXTransferResult{}, err
+	}
+	return FXTransferResult{
+		Posted:       posted,
+		SourceAmount: amount.Amount,
+		SourceCurr:   fromWallet.Currency,
+		TargetAmount: targetAmount,
+		TargetCurr:   toWallet.Currency,
+		FXRate:       quote.FormatRate(),
+		RateMicros:   quote.RateMicros,
+	}, nil
 }

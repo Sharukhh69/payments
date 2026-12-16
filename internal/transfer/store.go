@@ -44,6 +44,10 @@ type CreateParams struct {
 	ToWalletID     uuid.UUID
 	Amount         int64
 	Currency       string
+	TargetAmount   int64
+	TargetCurrency string
+	FXRate         string
+	FXRateMicros   int64
 }
 
 // Store manages transfer sagas and their transactional outbox in Postgres.
@@ -63,6 +67,23 @@ func NewStore(pool *pgxpool.Pool) *Store {
 // Create idempotently inserts a pending transfer saga. If (user_id, idempotency_key)
 // already exists with matching parameters, it returns (existing, true, nil).
 func (s *Store) Create(ctx context.Context, p CreateParams) (transferdb.Transfer, bool, error) {
+	targetAmount := p.TargetAmount
+	if targetAmount == 0 {
+		targetAmount = p.Amount
+	}
+	targetCurrency := p.TargetCurrency
+	if targetCurrency == "" {
+		targetCurrency = p.Currency
+	}
+	fxRate := p.FXRate
+	if fxRate == "" {
+		fxRate = "1.000000"
+	}
+	fxRateMicros := p.FXRateMicros
+	if fxRateMicros == 0 {
+		fxRateMicros = 1_000_000
+	}
+
 	t, err := s.q.CreateTransfer(ctx, transferdb.CreateTransferParams{
 		UserID:         p.UserID,
 		IdempotencyKey: p.IdempotencyKey,
@@ -70,6 +91,10 @@ func (s *Store) Create(ctx context.Context, p CreateParams) (transferdb.Transfer
 		ToWalletID:     p.ToWalletID,
 		Amount:         p.Amount,
 		Currency:       p.Currency,
+		TargetAmount:   pgtype.Int8{Int64: targetAmount, Valid: true},
+		TargetCurrency: pgtype.Text{String: targetCurrency, Valid: true},
+		FxRate:         pgtype.Text{String: fxRate, Valid: true},
+		FxRateMicros:   pgtype.Int8{Int64: fxRateMicros, Valid: true},
 	})
 	if err == nil {
 		return t, false, nil
@@ -86,10 +111,15 @@ func (s *Store) Create(ctx context.Context, p CreateParams) (transferdb.Transfer
 		return transferdb.Transfer{}, false, fmt.Errorf("get existing transfer: %w", err)
 	}
 
+	existingTargetCurr := existing.Currency
+	if existing.TargetCurrency.Valid && existing.TargetCurrency.String != "" {
+		existingTargetCurr = existing.TargetCurrency.String
+	}
 	if existing.FromWalletID != p.FromWalletID ||
 		existing.ToWalletID != p.ToWalletID ||
 		existing.Amount != p.Amount ||
-		existing.Currency != p.Currency {
+		existing.Currency != p.Currency ||
+		existingTargetCurr != targetCurrency {
 		return transferdb.Transfer{}, false, ErrKeyReused
 	}
 
@@ -220,13 +250,28 @@ func enqueueTransferEvent(ctx context.Context, q *transferdb.Queries, t transfer
 	if toState == StateCompleted {
 		subj = transferevents.SubjectTransferCompleted
 		evType = transferevents.TypeTransferCompleted
+		var targetAmt int64
+		if t.TargetAmount.Valid {
+			targetAmt = t.TargetAmount.Int64
+		}
+		var targetCurr string
+		if t.TargetCurrency.Valid {
+			targetCurr = t.TargetCurrency.String
+		}
+		var fxRate string
+		if t.FxRate.Valid {
+			fxRate = t.FxRate.String
+		}
 		data = transferevents.TransferCompleted{
-			TransferID:   t.ID,
-			UserID:       t.UserID,
-			FromWalletID: t.FromWalletID,
-			ToWalletID:   t.ToWalletID,
-			Amount:       t.Amount,
-			Currency:     t.Currency,
+			TransferID:     t.ID,
+			UserID:         t.UserID,
+			FromWalletID:   t.FromWalletID,
+			ToWalletID:     t.ToWalletID,
+			Amount:         t.Amount,
+			Currency:       t.Currency,
+			TargetAmount:   targetAmt,
+			TargetCurrency: targetCurr,
+			FXRate:         fxRate,
 		}
 	} else {
 		var reason string

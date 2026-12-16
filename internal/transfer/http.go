@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/sharukhh69/payment/internal/fx"
 	"github.com/sharukhh69/payment/internal/platform/apperr"
 	"github.com/sharukhh69/payment/internal/platform/authn"
 	"github.com/sharukhh69/payment/internal/platform/httpx"
@@ -19,11 +20,19 @@ const maxTransferAmount = int64(100_000_000)
 type Handler struct {
 	store *Store
 	orch  *Orchestrator
+	fx    fx.Provider
 }
 
 // NewHandler creates a transfer HTTP handler. orch may be nil in unit tests.
 func NewHandler(store *Store, orch *Orchestrator) *Handler {
-	return &Handler{store: store, orch: orch}
+	return &Handler{store: store, orch: orch, fx: fx.NewStaticProvider()}
+}
+
+// SetFXProvider overrides the FX rate provider used for cross-currency transfers.
+func (h *Handler) SetFXProvider(p fx.Provider) {
+	if p != nil {
+		h.fx = p
+	}
 }
 
 // RegisterRoutes mounts /v1/transfers routes behind authn.Require(verifier).
@@ -36,22 +45,26 @@ func (h *Handler) RegisterRoutes(mux *http.ServeMux, verifier *authn.Verifier) {
 }
 
 type createTransferRequest struct {
-	FromWalletID string `json:"from_wallet_id"`
-	ToWalletID   string `json:"to_wallet_id"`
-	Amount       int64  `json:"amount"`
-	Currency     string `json:"currency"`
+	FromWalletID   string `json:"from_wallet_id"`
+	ToWalletID     string `json:"to_wallet_id"`
+	Amount         int64  `json:"amount"`
+	Currency       string `json:"currency"`
+	TargetCurrency string `json:"target_currency,omitempty"`
 }
 
 type transferResponse struct {
-	ID            uuid.UUID `json:"id"`
-	FromWalletID  uuid.UUID `json:"from_wallet_id"`
-	ToWalletID    uuid.UUID `json:"to_wallet_id"`
-	Amount        int64     `json:"amount"`
-	Currency      string    `json:"currency"`
-	State         string    `json:"state"`
-	FailureReason *string   `json:"failure_reason,omitempty"`
-	CreatedAt     time.Time `json:"created_at"`
-	UpdatedAt     time.Time `json:"updated_at"`
+	ID             uuid.UUID `json:"id"`
+	FromWalletID   uuid.UUID `json:"from_wallet_id"`
+	ToWalletID     uuid.UUID `json:"to_wallet_id"`
+	Amount         int64     `json:"amount"`
+	Currency       string    `json:"currency"`
+	TargetAmount   *int64    `json:"target_amount,omitempty"`
+	TargetCurrency *string   `json:"target_currency,omitempty"`
+	FXRate         *string   `json:"fx_rate,omitempty"`
+	State          string    `json:"state"`
+	FailureReason  *string   `json:"failure_reason,omitempty"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
 }
 
 func toTransferResponse(t transferdb.Transfer) transferResponse {
@@ -60,16 +73,34 @@ func toTransferResponse(t transferdb.Transfer) transferResponse {
 		s := t.FailureReason.String
 		failureReason = &s
 	}
+	var targetAmount *int64
+	if t.TargetAmount.Valid {
+		v := t.TargetAmount.Int64
+		targetAmount = &v
+	}
+	var targetCurrency *string
+	if t.TargetCurrency.Valid {
+		s := t.TargetCurrency.String
+		targetCurrency = &s
+	}
+	var fxRate *string
+	if t.FxRate.Valid {
+		s := t.FxRate.String
+		fxRate = &s
+	}
 	return transferResponse{
-		ID:            t.ID,
-		FromWalletID:  t.FromWalletID,
-		ToWalletID:    t.ToWalletID,
-		Amount:        t.Amount,
-		Currency:      t.Currency,
-		State:         t.State,
-		FailureReason: failureReason,
-		CreatedAt:     t.CreatedAt,
-		UpdatedAt:     t.UpdatedAt,
+		ID:             t.ID,
+		FromWalletID:   t.FromWalletID,
+		ToWalletID:     t.ToWalletID,
+		Amount:         t.Amount,
+		Currency:       t.Currency,
+		TargetAmount:   targetAmount,
+		TargetCurrency: targetCurrency,
+		FXRate:         fxRate,
+		State:          t.State,
+		FailureReason:  failureReason,
+		CreatedAt:      t.CreatedAt,
+		UpdatedAt:      t.UpdatedAt,
 	}
 }
 
@@ -123,8 +154,37 @@ func (h *Handler) createTransfer(w http.ResponseWriter, r *http.Request) error {
 	if !isValidCurrency(req.Currency) {
 		ve.Add("currency", "must be a 3-letter uppercase ISO currency code")
 	}
+	targetCurrency := req.TargetCurrency
+	if targetCurrency == "" {
+		targetCurrency = req.Currency
+	} else if !isValidCurrency(targetCurrency) {
+		ve.Add("target_currency", "must be a 3-letter uppercase ISO currency code")
+	}
 	if err := ve.Err(); err != nil {
 		return err
+	}
+
+	targetAmount := req.Amount
+	fxRate := "1.000000"
+	fxRateMicros := fx.RateScale
+	if targetCurrency != req.Currency {
+		provider := h.fx
+		if provider == nil {
+			provider = fx.NewStaticProvider()
+		}
+		quote, qErr := provider.Quote(r.Context(), req.Currency, targetCurrency)
+		if qErr != nil {
+			ve.Add("target_currency", qErr.Error())
+			return ve.Err()
+		}
+		converted, cErr := quote.Convert(req.Amount)
+		if cErr != nil {
+			ve.Add("amount", cErr.Error())
+			return ve.Err()
+		}
+		targetAmount = converted
+		fxRate = quote.FormatRate()
+		fxRateMicros = quote.RateMicros
 	}
 
 	t, replayed, err := h.store.Create(r.Context(), CreateParams{
@@ -134,6 +194,10 @@ func (h *Handler) createTransfer(w http.ResponseWriter, r *http.Request) error {
 		ToWalletID:     toID,
 		Amount:         req.Amount,
 		Currency:       req.Currency,
+		TargetAmount:   targetAmount,
+		TargetCurrency: targetCurrency,
+		FXRate:         fxRate,
+		FXRateMicros:   fxRateMicros,
 	})
 	if err != nil {
 		return err
