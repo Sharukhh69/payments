@@ -35,15 +35,16 @@ func StreamConfig(replicas int) jetstream.StreamConfig {
 
 // TransferCompleted is emitted when a transfer saga reaches completed.
 type TransferCompleted struct {
-	TransferID     uuid.UUID `json:"transfer_id"`
-	UserID         uuid.UUID `json:"user_id"`
-	FromWalletID   uuid.UUID `json:"from_wallet_id"`
-	ToWalletID     uuid.UUID `json:"to_wallet_id"`
-	Amount         int64     `json:"amount"`
-	Currency       string    `json:"currency"`
-	TargetAmount   int64     `json:"target_amount,omitempty"`
-	TargetCurrency string    `json:"target_currency,omitempty"`
-	FXRate         string    `json:"fx_rate,omitempty"`
+	TransferID     uuid.UUID  `json:"transfer_id"`
+	UserID         uuid.UUID  `json:"user_id"`
+	FromWalletID   uuid.UUID  `json:"from_wallet_id"`
+	ToWalletID     uuid.UUID  `json:"to_wallet_id"`
+	Amount         int64      `json:"amount"`
+	Currency       string     `json:"currency"`
+	TargetAmount   int64      `json:"target_amount,omitempty"`
+	TargetCurrency string     `json:"target_currency,omitempty"`
+	FXRate         string     `json:"fx_rate,omitempty"`
+	QuotedAt       *time.Time `json:"quoted_at,omitempty"`
 }
 
 // TransferFailed is emitted when a transfer saga reaches failed or reversed.

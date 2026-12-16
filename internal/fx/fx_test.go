@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/sharukhh69/payment/internal/fx"
 )
@@ -56,38 +57,68 @@ func TestQuoteConvert_SameCurrencyAndCrossCurrency(t *testing.T) {
 	if err != nil || gotJpy != 150 {
 		t.Fatalf("Convert(USD->JPY) = (%d, %v), want (150, nil)", gotJpy, err)
 	}
+
+	// JPY (0 decimals) -> USD (2 decimals) (0.006667): 150 yen -> 100 cents ($1.00)
+	qJpyUsd, err := p.Quote(ctx, "JPY", "USD")
+	if err != nil {
+		t.Fatalf("Quote(JPY->USD): %v", err)
+	}
+	gotUsd, err := qJpyUsd.Convert(150)
+	if err != nil || gotUsd != 1_00 {
+		t.Fatalf("Convert(JPY->USD) = (%d, %v), want (100, nil)", gotUsd, err)
+	}
 }
 
-func TestQuoteConvert_HalfUpRounding(t *testing.T) {
+func TestQuoteConvert_BankersRoundingHalfEven(t *testing.T) {
 	t.Parallel()
 
-	// 1 USD = 0.500000 EUR -> 1 cent * 0.5 = 0.5 cent -> rounds half-up to 1 cent.
+	// Rate = 0.500000 (500_000 micros):
+	// 1 * 0.5 = 0.5 -> rounds to even 0 -> error (rounds to zero)
+	// 3 * 0.5 = 1.5 -> rounds to even 2
+	// 5 * 0.5 = 2.5 -> rounds to even 2
+	// 7 * 0.5 = 3.5 -> rounds to even 4
 	q := fx.Quote{
 		FromCurrency: "USD",
 		ToCurrency:   "EUR",
 		RateMicros:   500_000,
 	}
-	got, err := q.Convert(1)
-	if err != nil || got != 1 {
-		t.Fatalf("Convert(1 @ 0.5) = (%d, %v), want (1, nil)", got, err)
+	if _, err := q.Convert(1); err == nil {
+		t.Fatal("expected error when 0.5 rounds half-even to 0")
 	}
-
-	// 1 USD = 0.499999 EUR -> 1 cent * 0.499999 = 0.499999 -> rounds to 0 -> error.
-	qZero := fx.Quote{
-		FromCurrency: "USD",
-		ToCurrency:   "EUR",
-		RateMicros:   499_999,
-	}
-	if _, err := qZero.Convert(1); err == nil {
-		t.Fatal("expected error when converted amount rounds to zero")
+	for _, tc := range []struct {
+		in   int64
+		want int64
+	}{
+		{3, 2},
+		{5, 2},
+		{7, 4},
+	} {
+		got, err := q.Convert(tc.in)
+		if err != nil || got != tc.want {
+			t.Fatalf("Convert(%d @ 0.5) = (%d, %v), want (%d, nil)", tc.in, got, err, tc.want)
+		}
 	}
 }
 
-func TestProvider_Errors(t *testing.T) {
+func TestProvider_StalenessAndErrors(t *testing.T) {
 	t.Parallel()
 
+	now := time.Unix(1700000000, 0).UTC()
 	p := fx.NewStaticProvider()
+	p.SetClock(func() time.Time { return now })
+	_ = p.SetRate("USD", "EUR", 930_000)
+	p.SetMaxAge(10 * time.Minute)
+
 	ctx := context.Background()
+	if _, err := p.Quote(ctx, "USD", "EUR"); err != nil {
+		t.Fatalf("fresh Quote(USD->EUR) unexpected error: %v", err)
+	}
+
+	// Advance clock past maxAge -> ErrStaleRate.
+	now = now.Add(15 * time.Minute)
+	if _, err := p.Quote(ctx, "USD", "EUR"); !errors.Is(err, fx.ErrStaleRate) {
+		t.Fatalf("stale Quote(USD->EUR) = %v, want ErrStaleRate", err)
+	}
 
 	if _, err := p.Quote(ctx, "XXX", "USD"); !errors.Is(err, fx.ErrUnsupportedCurrency) {
 		t.Fatalf("expected ErrUnsupportedCurrency, got %v", err)

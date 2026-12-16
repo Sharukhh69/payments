@@ -1,6 +1,7 @@
 package transfer
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"time"
@@ -35,11 +36,13 @@ func (h *Handler) SetFXProvider(p fx.Provider) {
 	}
 }
 
-// RegisterRoutes mounts /v1/transfers routes behind authn.Require(verifier).
+// RegisterRoutes mounts /v1/transfers and /v1/fx routes behind authn.Require(verifier).
 func (h *Handler) RegisterRoutes(mux *http.ServeMux, verifier *authn.Verifier) {
 	v1 := http.NewServeMux()
 	v1.Handle("POST /v1/transfers", httpx.HandlerFunc(h.createTransfer))
 	v1.Handle("GET /v1/transfers/{id}", httpx.HandlerFunc(h.getTransfer))
+	v1.Handle("GET /v1/fx/rates", httpx.HandlerFunc(h.listFXRates))
+	v1.Handle("POST /v1/fx/quote", httpx.HandlerFunc(h.quoteFX))
 
 	mux.Handle("/v1/", authn.Require(verifier)(v1))
 }
@@ -53,18 +56,19 @@ type createTransferRequest struct {
 }
 
 type transferResponse struct {
-	ID             uuid.UUID `json:"id"`
-	FromWalletID   uuid.UUID `json:"from_wallet_id"`
-	ToWalletID     uuid.UUID `json:"to_wallet_id"`
-	Amount         int64     `json:"amount"`
-	Currency       string    `json:"currency"`
-	TargetAmount   *int64    `json:"target_amount,omitempty"`
-	TargetCurrency *string   `json:"target_currency,omitempty"`
-	FXRate         *string   `json:"fx_rate,omitempty"`
-	State          string    `json:"state"`
-	FailureReason  *string   `json:"failure_reason,omitempty"`
-	CreatedAt      time.Time `json:"created_at"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	ID             uuid.UUID  `json:"id"`
+	FromWalletID   uuid.UUID  `json:"from_wallet_id"`
+	ToWalletID     uuid.UUID  `json:"to_wallet_id"`
+	Amount         int64      `json:"amount"`
+	Currency       string     `json:"currency"`
+	TargetAmount   *int64     `json:"target_amount,omitempty"`
+	TargetCurrency *string    `json:"target_currency,omitempty"`
+	FXRate         *string    `json:"fx_rate,omitempty"`
+	QuotedAt       *time.Time `json:"quoted_at,omitempty"`
+	State          string     `json:"state"`
+	FailureReason  *string    `json:"failure_reason,omitempty"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
 }
 
 func toTransferResponse(t transferdb.Transfer) transferResponse {
@@ -97,6 +101,7 @@ func toTransferResponse(t transferdb.Transfer) transferResponse {
 		TargetAmount:   targetAmount,
 		TargetCurrency: targetCurrency,
 		FXRate:         fxRate,
+		QuotedAt:       t.QuotedAt,
 		State:          t.State,
 		FailureReason:  failureReason,
 		CreatedAt:      t.CreatedAt,
@@ -167,6 +172,7 @@ func (h *Handler) createTransfer(w http.ResponseWriter, r *http.Request) error {
 	targetAmount := req.Amount
 	fxRate := "1.000000"
 	fxRateMicros := fx.RateScale
+	quotedAt := time.Now().UTC()
 	if targetCurrency != req.Currency {
 		provider := h.fx
 		if provider == nil {
@@ -185,6 +191,9 @@ func (h *Handler) createTransfer(w http.ResponseWriter, r *http.Request) error {
 		targetAmount = converted
 		fxRate = quote.FormatRate()
 		fxRateMicros = quote.RateMicros
+		if !quote.QuotedAt.IsZero() {
+			quotedAt = quote.QuotedAt
+		}
 	}
 
 	t, replayed, err := h.store.Create(r.Context(), CreateParams{
@@ -198,6 +207,7 @@ func (h *Handler) createTransfer(w http.ResponseWriter, r *http.Request) error {
 		TargetCurrency: targetCurrency,
 		FXRate:         fxRate,
 		FXRateMicros:   fxRateMicros,
+		QuotedAt:       quotedAt,
 	})
 	if err != nil {
 		return err
@@ -234,4 +244,95 @@ func (h *Handler) getTransfer(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	return httpx.WriteJSON(w, http.StatusOK, toTransferResponse(t))
+}
+
+type fxQuoteRequest struct {
+	FromCurrency string `json:"from_currency"`
+	ToCurrency   string `json:"to_currency"`
+	Amount       int64  `json:"amount"`
+}
+
+func (h *Handler) listFXRates(w http.ResponseWriter, r *http.Request) error {
+	provider := h.fx
+	if provider == nil {
+		provider = fx.NewStaticProvider()
+	}
+
+	from := r.URL.Query().Get("from")
+	to := r.URL.Query().Get("to")
+	if from != "" || to != "" {
+		quote, err := provider.Quote(r.Context(), from, to)
+		if err != nil {
+			var ve apperr.ValidationError
+			ve.Add("currency", err.Error())
+			return ve.Err()
+		}
+		return httpx.WriteJSON(w, http.StatusOK, map[string]any{
+			"from_currency": quote.FromCurrency,
+			"to_currency":   quote.ToCurrency,
+			"fx_rate":       quote.FormatRate(),
+			"rate_micros":   quote.RateMicros,
+			"source":        quote.Source,
+			"quoted_at":     quote.QuotedAt,
+		})
+	}
+
+	type lister interface {
+		ListQuotes(ctx context.Context) []fx.Quote
+	}
+	var quotes []fx.Quote
+	if l, ok := provider.(lister); ok {
+		quotes = l.ListQuotes(r.Context())
+	}
+	return httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"currencies": fx.AllCurrencies(),
+		"rates":      quotes,
+	})
+}
+
+func (h *Handler) quoteFX(w http.ResponseWriter, r *http.Request) error {
+	var req fxQuoteRequest
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		return err
+	}
+
+	var ve apperr.ValidationError
+	if !fx.IsSupported(req.FromCurrency) {
+		ve.Add("from_currency", fmt.Sprintf("unsupported currency %q", req.FromCurrency))
+	}
+	if !fx.IsSupported(req.ToCurrency) {
+		ve.Add("to_currency", fmt.Sprintf("unsupported currency %q", req.ToCurrency))
+	}
+	if req.Amount <= 0 || req.Amount > maxTransferAmount {
+		ve.Add("amount", fmt.Sprintf("must be between 1 and %d", maxTransferAmount))
+	}
+	if err := ve.Err(); err != nil {
+		return err
+	}
+
+	provider := h.fx
+	if provider == nil {
+		provider = fx.NewStaticProvider()
+	}
+	quote, err := provider.Quote(r.Context(), req.FromCurrency, req.ToCurrency)
+	if err != nil {
+		ve.Add("currency", err.Error())
+		return ve.Err()
+	}
+	targetAmount, err := quote.Convert(req.Amount)
+	if err != nil {
+		ve.Add("amount", err.Error())
+		return ve.Err()
+	}
+
+	return httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"source_amount":   req.Amount,
+		"source_currency": quote.FromCurrency,
+		"target_amount":   targetAmount,
+		"target_currency": quote.ToCurrency,
+		"fx_rate":         quote.FormatRate(),
+		"rate_micros":     quote.RateMicros,
+		"source":          quote.Source,
+		"quoted_at":       quote.QuotedAt,
+	})
 }

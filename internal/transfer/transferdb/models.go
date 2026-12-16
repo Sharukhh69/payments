@@ -39,6 +39,7 @@ type Transfer struct {
 	TargetCurrency pgtype.Text `json:"target_currency"`
 	FxRate         pgtype.Text `json:"fx_rate"`
 	FxRateMicros   pgtype.Int8 `json:"fx_rate_micros"`
+	QuotedAt       *time.Time  `json:"quoted_at"`
 }
 
 type TransferStep struct {

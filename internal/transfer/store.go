@@ -48,6 +48,7 @@ type CreateParams struct {
 	TargetCurrency string
 	FXRate         string
 	FXRateMicros   int64
+	QuotedAt       time.Time
 }
 
 // Store manages transfer sagas and their transactional outbox in Postgres.
@@ -83,6 +84,10 @@ func (s *Store) Create(ctx context.Context, p CreateParams) (transferdb.Transfer
 	if fxRateMicros == 0 {
 		fxRateMicros = 1_000_000
 	}
+	quotedAt := p.QuotedAt
+	if quotedAt.IsZero() {
+		quotedAt = time.Now().UTC()
+	}
 
 	t, err := s.q.CreateTransfer(ctx, transferdb.CreateTransferParams{
 		UserID:         p.UserID,
@@ -95,6 +100,7 @@ func (s *Store) Create(ctx context.Context, p CreateParams) (transferdb.Transfer
 		TargetCurrency: pgtype.Text{String: targetCurrency, Valid: true},
 		FxRate:         pgtype.Text{String: fxRate, Valid: true},
 		FxRateMicros:   pgtype.Int8{Int64: fxRateMicros, Valid: true},
+		QuotedAt:       &quotedAt,
 	})
 	if err == nil {
 		return t, false, nil
@@ -272,6 +278,7 @@ func enqueueTransferEvent(ctx context.Context, q *transferdb.Queries, t transfer
 			TargetAmount:   targetAmt,
 			TargetCurrency: targetCurr,
 			FXRate:         fxRate,
+			QuotedAt:       t.QuotedAt,
 		}
 	} else {
 		var reason string
