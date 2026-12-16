@@ -967,11 +967,13 @@ func (x *HoldResponse) GetHold() *Hold {
 }
 
 type CaptureRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	HoldId        string                 `protobuf:"bytes,1,opt,name=hold_id,json=holdId,proto3" json:"hold_id,omitempty"`
-	ToWalletId    string                 `protobuf:"bytes,2,opt,name=to_wallet_id,json=toWalletId,proto3" json:"to_wallet_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	HoldId            string                 `protobuf:"bytes,1,opt,name=hold_id,json=holdId,proto3" json:"hold_id,omitempty"`
+	ToWalletId        string                 `protobuf:"bytes,2,opt,name=to_wallet_id,json=toWalletId,proto3" json:"to_wallet_id,omitempty"`
+	TargetAmountMinor int64                  `protobuf:"varint,3,opt,name=target_amount_minor,json=targetAmountMinor,proto3" json:"target_amount_minor,omitempty"`
+	TargetCurrency    string                 `protobuf:"bytes,4,opt,name=target_currency,json=targetCurrency,proto3" json:"target_currency,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *CaptureRequest) Reset() {
@@ -1014,6 +1016,20 @@ func (x *CaptureRequest) GetHoldId() string {
 func (x *CaptureRequest) GetToWalletId() string {
 	if x != nil {
 		return x.ToWalletId
+	}
+	return ""
+}
+
+func (x *CaptureRequest) GetTargetAmountMinor() int64 {
+	if x != nil {
+		return x.TargetAmountMinor
+	}
+	return 0
+}
+
+func (x *CaptureRequest) GetTargetCurrency() string {
+	if x != nil {
+		return x.TargetCurrency
 	}
 	return ""
 }
@@ -1319,11 +1335,13 @@ const file_wallet_v1_wallet_proto_rawDesc = "" +
 	"\twallet_id\x18\x03 \x01(\tR\bwalletId\x12(\n" +
 	"\x06amount\x18\x04 \x01(\v2\x10.wallet.v1.MoneyR\x06amount\"3\n" +
 	"\fHoldResponse\x12#\n" +
-	"\x04hold\x18\x01 \x01(\v2\x0f.wallet.v1.HoldR\x04hold\"K\n" +
+	"\x04hold\x18\x01 \x01(\v2\x0f.wallet.v1.HoldR\x04hold\"\xa4\x01\n" +
 	"\x0eCaptureRequest\x12\x17\n" +
 	"\ahold_id\x18\x01 \x01(\tR\x06holdId\x12 \n" +
 	"\fto_wallet_id\x18\x02 \x01(\tR\n" +
-	"toWalletId\"6\n" +
+	"toWalletId\x12.\n" +
+	"\x13target_amount_minor\x18\x03 \x01(\x03R\x11targetAmountMinor\x12'\n" +
+	"\x0ftarget_currency\x18\x04 \x01(\tR\x0etargetCurrency\"6\n" +
 	"\x0fCaptureResponse\x12#\n" +
 	"\x04hold\x18\x01 \x01(\v2\x0f.wallet.v1.HoldR\x04hold\")\n" +
 	"\x0eReleaseRequest\x12\x17\n" +

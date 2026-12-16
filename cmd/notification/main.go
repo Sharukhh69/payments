@@ -24,6 +24,7 @@ import (
 	"github.com/sharukhh69/payment/internal/transfer/transferevents"
 	"github.com/sharukhh69/payment/internal/wallet/walletclient"
 	"github.com/sharukhh69/payment/internal/wallet/walletevents"
+	"github.com/sharukhh69/payment/internal/webhook"
 )
 
 var version = "dev"
@@ -136,6 +137,33 @@ func main() {
 	)
 	consumer.SetMetrics(notifMetrics)
 
+	webhookStore := webhook.NewPostgresStore(pool)
+	webhookDispatcher := webhook.NewDispatcher(
+		webhookStore,
+		logger,
+		webhook.WithMetrics(webhook.NewMetrics(reg)),
+	)
+	consumer.SetEventHook(func(hookCtx context.Context, subject string, data []byte) {
+		if err := webhookDispatcher.DispatchEvent(hookCtx, data); err != nil {
+			logger.WarnContext(hookCtx, "webhook dispatch failed", "subject", subject, "err", err)
+		}
+	})
+
+	go func() {
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				if _, err := webhookDispatcher.ProcessDue(ctx, 50); err != nil && ctx.Err() == nil {
+					logger.WarnContext(ctx, "webhook retry poll failed", "err", err)
+				}
+			}
+		}
+	}()
+
 	ccTransfer, err := consumer.StartStreamConsumer(ctx, transferStream, "notification-transfer")
 	if err != nil {
 		logger.Error("failed to start transfer consumer", "err", err)
@@ -164,6 +192,7 @@ func main() {
 		_ = httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 	})
 	notification.NewHandler(svc).RegisterRoutes(mux)
+	webhook.NewHandler(webhookStore).RegisterInternalRoutes(mux)
 	mux.HandleFunc("/", httpx.NotFound)
 
 	srv := &http.Server{

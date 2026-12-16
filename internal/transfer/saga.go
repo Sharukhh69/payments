@@ -158,7 +158,16 @@ func (o *Orchestrator) step(ctx context.Context, t transferdb.Transfer) {
 		o.scheduleRetry(ctx, t, err)
 
 	case StateFundsHeld:
-		err := o.wallet.Capture(ctx, t.ID, t.ToWalletID)
+		var err error
+		if t.TargetCurrency.Valid && t.TargetCurrency.String != "" && t.TargetCurrency.String != t.Currency && t.TargetAmount.Valid {
+			if fxClient, ok := o.wallet.(FXWalletClient); ok {
+				err = fxClient.CaptureFX(ctx, t.ID, t.ToWalletID, t.TargetAmount.Int64, t.TargetCurrency.String)
+			} else {
+				err = o.wallet.Capture(ctx, t.ID, t.ToWalletID)
+			}
+		} else {
+			err = o.wallet.Capture(ctx, t.ID, t.ToWalletID)
+		}
 		if err == nil {
 			if _, advErr := o.store.Advance(ctx, t.ID, StateFundsHeld, t.Version, StateCompleted, nil, time.Now().UTC()); advErr != nil {
 				if !errors.Is(advErr, ErrVersionConflict) && o.logger != nil {

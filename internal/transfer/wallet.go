@@ -34,6 +34,11 @@ type WalletClient interface {
 	Release(ctx context.Context, holdID uuid.UUID) error
 }
 
+// FXWalletClient is an optional extension of WalletClient supporting cross-currency capture.
+type FXWalletClient interface {
+	CaptureFX(ctx context.Context, holdID, toWalletID uuid.UUID, targetAmount int64, targetCurrency string) error
+}
+
 // GRPCWalletClient adapts *walletclient.Client to WalletClient.
 type GRPCWalletClient struct {
 	client *walletclient.Client
@@ -61,6 +66,16 @@ func (w *GRPCWalletClient) Capture(ctx context.Context, holdID, toWalletID uuid.
 	_, err := w.client.Hold.Capture(ctx, &walletv1.CaptureRequest{
 		HoldId:     holdID.String(),
 		ToWalletId: toWalletID.String(),
+	})
+	return classifyRPCError(err)
+}
+
+func (w *GRPCWalletClient) CaptureFX(ctx context.Context, holdID, toWalletID uuid.UUID, targetAmount int64, targetCurrency string) error {
+	_, err := w.client.Hold.Capture(ctx, &walletv1.CaptureRequest{
+		HoldId:            holdID.String(),
+		ToWalletId:        toWalletID.String(),
+		TargetAmountMinor: targetAmount,
+		TargetCurrency:    targetCurrency,
 	})
 	return classifyRPCError(err)
 }

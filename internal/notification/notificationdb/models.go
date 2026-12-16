@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 type DeadLetter struct {
@@ -29,4 +30,31 @@ type ProcessedEvent struct {
 	EventType   string    `json:"event_type"`
 	Subject     string    `json:"subject"`
 	ProcessedAt time.Time `json:"processed_at"`
+}
+
+type WebhookDelivery struct {
+	ID             uuid.UUID   `json:"id"`
+	SubscriptionID uuid.UUID   `json:"subscription_id"`
+	EventID        uuid.UUID   `json:"event_id"`
+	EventType      string      `json:"event_type"`
+	Payload        []byte      `json:"payload"`
+	Status         string      `json:"status"`
+	Attempts       int32       `json:"attempts"`
+	MaxAttempts    int32       `json:"max_attempts"`
+	LastStatusCode pgtype.Int4 `json:"last_status_code"`
+	LastError      pgtype.Text `json:"last_error"`
+	NextRetryAt    time.Time   `json:"next_retry_at"`
+	DeliveredAt    *time.Time  `json:"delivered_at"`
+	CreatedAt      time.Time   `json:"created_at"`
+	UpdatedAt      time.Time   `json:"updated_at"`
+}
+
+type WebhookSubscription struct {
+	ID         uuid.UUID `json:"id"`
+	Url        string    `json:"url"`
+	Secret     string    `json:"secret"`
+	EventTypes []string  `json:"event_types"`
+	Active     bool      `json:"active"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
 }
