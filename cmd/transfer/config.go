@@ -21,6 +21,7 @@ type transferConfig struct {
 	NATSURL          string
 	NATSReplicas     int
 	JWTPublicKeyFile string
+	Telemetry        config.TelemetryConfig
 }
 
 func loadConfig() (transferConfig, error) {
@@ -59,6 +60,7 @@ func loadConfig() (transferConfig, error) {
 		NATSURL:          env.String("TRANSFER_NATS_URL", "nats://localhost:4222"),
 		NATSReplicas:     natsReplicas,
 		JWTPublicKeyFile: env.Required("TRANSFER_JWT_PUBLIC_KEY_FILE"),
+		Telemetry:        env.Telemetry(),
 	}
 
 	if err := env.Err(); err != nil {

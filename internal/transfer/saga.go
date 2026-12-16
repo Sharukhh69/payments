@@ -46,6 +46,7 @@ type Orchestrator struct {
 	store        *Store
 	wallet       WalletClient
 	logger       *slog.Logger
+	metrics      *Metrics
 	lease        time.Duration
 	pollInterval time.Duration
 	wakeCh       chan struct{}
@@ -143,8 +144,13 @@ func (o *Orchestrator) step(ctx context.Context, t transferdb.Transfer) {
 		var rej *RejectionError
 		if errors.As(err, &rej) {
 			reason := rej.Error()
-			if _, advErr := o.store.Advance(ctx, t.ID, StatePending, t.Version, StateFailed, &reason, time.Now().UTC()); advErr != nil && !errors.Is(advErr, ErrVersionConflict) && o.logger != nil {
-				o.logger.WarnContext(ctx, "advance pending->failed failed", "transfer_id", t.ID, "err", advErr)
+			if _, advErr := o.store.Advance(ctx, t.ID, StatePending, t.Version, StateFailed, &reason, time.Now().UTC()); advErr != nil {
+				if !errors.Is(advErr, ErrVersionConflict) && o.logger != nil {
+					o.logger.WarnContext(ctx, "advance pending->failed failed", "transfer_id", t.ID, "err", advErr)
+				}
+			} else if o.metrics != nil {
+				o.metrics.completed.WithLabelValues(string(StateFailed)).Inc()
+				o.metrics.duration.WithLabelValues(string(StateFailed)).Observe(time.Since(t.CreatedAt).Seconds())
 			}
 			return
 		}
@@ -154,8 +160,13 @@ func (o *Orchestrator) step(ctx context.Context, t transferdb.Transfer) {
 	case StateFundsHeld:
 		err := o.wallet.Capture(ctx, t.ID, t.ToWalletID)
 		if err == nil {
-			if _, advErr := o.store.Advance(ctx, t.ID, StateFundsHeld, t.Version, StateCompleted, nil, time.Now().UTC()); advErr != nil && !errors.Is(advErr, ErrVersionConflict) && o.logger != nil {
-				o.logger.WarnContext(ctx, "advance funds_held->completed failed", "transfer_id", t.ID, "err", advErr)
+			if _, advErr := o.store.Advance(ctx, t.ID, StateFundsHeld, t.Version, StateCompleted, nil, time.Now().UTC()); advErr != nil {
+				if !errors.Is(advErr, ErrVersionConflict) && o.logger != nil {
+					o.logger.WarnContext(ctx, "advance funds_held->completed failed", "transfer_id", t.ID, "err", advErr)
+				}
+			} else if o.metrics != nil {
+				o.metrics.completed.WithLabelValues(string(StateCompleted)).Inc()
+				o.metrics.duration.WithLabelValues(string(StateCompleted)).Observe(time.Since(t.CreatedAt).Seconds())
 			}
 			return
 		}
@@ -180,8 +191,13 @@ func (o *Orchestrator) step(ctx context.Context, t transferdb.Transfer) {
 				s := t.FailureReason.String
 				reason = &s
 			}
-			if _, advErr := o.store.Advance(ctx, t.ID, StateCompensating, t.Version, StateReversed, reason, time.Now().UTC()); advErr != nil && !errors.Is(advErr, ErrVersionConflict) && o.logger != nil {
-				o.logger.WarnContext(ctx, "advance compensating->reversed failed", "transfer_id", t.ID, "err", advErr)
+			if _, advErr := o.store.Advance(ctx, t.ID, StateCompensating, t.Version, StateReversed, reason, time.Now().UTC()); advErr != nil {
+				if !errors.Is(advErr, ErrVersionConflict) && o.logger != nil {
+					o.logger.WarnContext(ctx, "advance compensating->reversed failed", "transfer_id", t.ID, "err", advErr)
+				}
+			} else if o.metrics != nil {
+				o.metrics.completed.WithLabelValues(string(StateReversed)).Inc()
+				o.metrics.duration.WithLabelValues(string(StateReversed)).Observe(time.Since(t.CreatedAt).Seconds())
 			}
 			return
 		}
@@ -192,6 +208,9 @@ func (o *Orchestrator) step(ctx context.Context, t transferdb.Transfer) {
 }
 
 func (o *Orchestrator) scheduleRetry(ctx context.Context, t transferdb.Transfer, cause error) {
+	if o.metrics != nil {
+		o.metrics.retries.WithLabelValues(t.State).Inc()
+	}
 	if o.logger != nil {
 		o.logger.WarnContext(ctx, "transfer step transient error; scheduling retry",
 			"transfer_id", t.ID,

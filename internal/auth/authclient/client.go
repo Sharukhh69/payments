@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"google.golang.org/grpc"
 
 	authv1 "github.com/sharukhh69/payment/gen/auth/v1"
@@ -43,6 +44,7 @@ type Client struct {
 // New dials target and returns a configured AuthService client.
 func New(target string, opts ...grpc.DialOption) (*Client, error) {
 	baseOpts := []grpc.DialOption{
+		grpc.WithStatsHandler(otelgrpc.NewClientHandler()),
 		grpc.WithDefaultServiceConfig(serviceConfigJSON),
 		grpc.WithChainUnaryInterceptor(
 			grpcx.PropagateRequestID(),

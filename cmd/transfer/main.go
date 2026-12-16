@@ -16,9 +16,11 @@ import (
 	"github.com/sharukhh69/payment/internal/platform/authn"
 	"github.com/sharukhh69/payment/internal/platform/httpx"
 	"github.com/sharukhh69/payment/internal/platform/logging"
+	"github.com/sharukhh69/payment/internal/platform/metrics"
 	"github.com/sharukhh69/payment/internal/platform/natsx"
 	"github.com/sharukhh69/payment/internal/platform/outbox"
 	"github.com/sharukhh69/payment/internal/platform/postgres"
+	"github.com/sharukhh69/payment/internal/platform/telemetry"
 	"github.com/sharukhh69/payment/internal/transfer"
 	"github.com/sharukhh69/payment/internal/transfer/transferevents"
 	"github.com/sharukhh69/payment/internal/wallet/walletclient"
@@ -53,6 +55,21 @@ func main() {
 	)
 	defer stop()
 
+	tp, err := telemetry.Init(ctx, telemetry.Options{
+		ServiceName:    "transfer",
+		ServiceVersion: version,
+		Environment:    cfg.Env,
+		Enabled:        cfg.Telemetry.Enabled,
+		Endpoint:       cfg.Telemetry.Endpoint,
+		Protocol:       cfg.Telemetry.Protocol,
+		Insecure:       cfg.Telemetry.Insecure,
+		SampleRate:     cfg.Telemetry.SampleRate,
+	})
+	if err != nil {
+		logger.Error("failed to initialize telemetry", "err", err)
+		os.Exit(1)
+	}
+
 	pool, err := postgres.NewPool(ctx, cfg.DatabaseURL, cfg.DBMaxConns)
 	if err != nil {
 		logger.Error("failed to connect to postgres", "err", err)
@@ -69,9 +86,12 @@ func main() {
 		os.Exit(1)
 	}
 
+	reg := metrics.NewRegistry("transfer")
+
 	walletClient, err := walletclient.New(
 		cfg.WalletAddr,
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithChainUnaryInterceptor(reg.UnaryClientInterceptor()),
 	)
 	if err != nil {
 		logger.Error("failed to create wallet gRPC client", "err", err, "addr", cfg.WalletAddr)
@@ -79,7 +99,12 @@ func main() {
 	}
 
 	store := transfer.NewStore(pool)
-	orch := transfer.NewOrchestrator(store, transfer.NewGRPCWalletClient(walletClient), logger)
+	orch := transfer.NewOrchestrator(
+		store,
+		transfer.NewGRPCWalletClient(walletClient),
+		logger,
+		transfer.WithMetrics(transfer.NewMetrics(reg)),
+	)
 
 	orchCtx, cancelOrch := context.WithCancel(context.Background())
 	orchDone := make(chan struct{})
@@ -92,10 +117,11 @@ func main() {
 	relayDone := make(chan struct{})
 	go func() {
 		defer close(relayDone)
-		outbox.NewRelay(pool, js, logger).Run(relayCtx)
+		outbox.NewRelay(pool, js, logger, outbox.WithMetrics(reg, "transfer")).Run(relayCtx)
 	}()
 
 	mux := http.NewServeMux()
+	mux.Handle("GET /metrics", reg.Handler())
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		_ = httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
@@ -119,6 +145,8 @@ func main() {
 		Handler: httpx.Chain(
 			mux,
 			httpx.RequestID,
+			httpx.Tracing("transfer"),
+			reg.HTTPMiddleware(),
 			httpx.AccessLog(logger),
 			httpx.Recover(logger),
 		),
@@ -154,5 +182,8 @@ func main() {
 	_ = walletClient.Close()
 	nc.Close()
 	pool.Close()
+	if err := tp.Shutdown(shutdownCtx); err != nil {
+		logger.Warn("telemetry shutdown failed", "err", err)
+	}
 	logger.Info("transfer service stopped")
 }

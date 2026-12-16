@@ -23,7 +23,9 @@ import (
 	"github.com/sharukhh69/payment/internal/platform/grpcx"
 	"github.com/sharukhh69/payment/internal/platform/httpx"
 	"github.com/sharukhh69/payment/internal/platform/logging"
+	"github.com/sharukhh69/payment/internal/platform/metrics"
 	"github.com/sharukhh69/payment/internal/platform/postgres"
+	"github.com/sharukhh69/payment/internal/platform/telemetry"
 )
 
 var version = "dev"
@@ -67,14 +69,31 @@ func main() {
 	)
 	defer stop()
 
+	tp, err := telemetry.Init(ctx, telemetry.Options{
+		ServiceName:    "auth",
+		ServiceVersion: version,
+		Environment:    cfg.Env,
+		Enabled:        cfg.Telemetry.Enabled,
+		Endpoint:       cfg.Telemetry.Endpoint,
+		Protocol:       cfg.Telemetry.Protocol,
+		Insecure:       cfg.Telemetry.Insecure,
+		SampleRate:     cfg.Telemetry.SampleRate,
+	})
+	if err != nil {
+		logger.Error("failed to initialize telemetry", "err", err)
+		os.Exit(1)
+	}
+
 	pool, err := postgres.NewPool(ctx, cfg.DatabaseURL, cfg.DBMaxConns)
 	if err != nil {
 		logger.Error("failed to connect to postgres", "err", err)
 		os.Exit(1)
 	}
 
+	reg := metrics.NewRegistry("auth")
 	mux := http.NewServeMux()
 
+	mux.Handle("GET /metrics", reg.Handler())
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		_ = httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
@@ -101,6 +120,8 @@ func main() {
 	handler := httpx.Chain(
 		mux,
 		httpx.RequestID,
+		httpx.Tracing("auth"),
+		reg.HTTPMiddleware(),
 		httpx.AccessLog(logger),
 		httpx.Recover(logger),
 	)
@@ -117,7 +138,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	grpcSrv := grpcx.NewServer(logger)
+	grpcSrv := grpcx.NewServer(logger, reg.UnaryServerInterceptor())
 	authv1.RegisterAuthServiceServer(grpcSrv, auth.NewGRPCServer(svc))
 
 	healthSrv := health.NewServer()
@@ -171,5 +192,8 @@ func main() {
 	wg.Wait()
 
 	pool.Close()
+	if err := tp.Shutdown(shutdownCtx); err != nil {
+		logger.Warn("telemetry shutdown failed", "err", err)
+	}
 	logger.Info("server stopped")
 }

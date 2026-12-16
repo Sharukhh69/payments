@@ -25,6 +25,7 @@ type gatewayConfig struct {
 	IPRateLimit      int
 	UserRateLimit    int
 	CORSOrigins      []string
+	Telemetry        config.TelemetryConfig
 }
 
 func loadConfig() (gatewayConfig, error) {
@@ -92,6 +93,7 @@ func loadConfig() (gatewayConfig, error) {
 		IPRateLimit:      ipLimit,
 		UserRateLimit:    userLimit,
 		CORSOrigins:      corsOrigins,
+		Telemetry:        env.Telemetry(),
 	}
 
 	if err := env.Err(); err != nil {

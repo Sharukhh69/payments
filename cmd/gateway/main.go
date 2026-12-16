@@ -16,7 +16,9 @@ import (
 	"github.com/sharukhh69/payment/internal/gateway"
 	"github.com/sharukhh69/payment/internal/platform/authn"
 	"github.com/sharukhh69/payment/internal/platform/logging"
+	"github.com/sharukhh69/payment/internal/platform/metrics"
 	platformredis "github.com/sharukhh69/payment/internal/platform/redis"
+	"github.com/sharukhh69/payment/internal/platform/telemetry"
 	"github.com/sharukhh69/payment/internal/wallet/walletclient"
 )
 
@@ -49,15 +51,33 @@ func main() {
 	)
 	defer stop()
 
+	tp, err := telemetry.Init(ctx, telemetry.Options{
+		ServiceName:    "gateway",
+		ServiceVersion: version,
+		Environment:    cfg.Env,
+		Enabled:        cfg.Telemetry.Enabled,
+		Endpoint:       cfg.Telemetry.Endpoint,
+		Protocol:       cfg.Telemetry.Protocol,
+		Insecure:       cfg.Telemetry.Insecure,
+		SampleRate:     cfg.Telemetry.SampleRate,
+	})
+	if err != nil {
+		logger.Error("failed to initialize telemetry", "err", err)
+		os.Exit(1)
+	}
+
 	rdb, err := platformredis.NewClient(ctx, cfg.RedisURL, logger)
 	if err != nil {
 		logger.Warn("redis unavailable; rate limiting will fail open", "err", err)
 		rdb = nil
 	}
 
+	reg := metrics.NewRegistry("gateway")
+
 	walletClient, err := walletclient.New(
 		cfg.WalletAddr,
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithChainUnaryInterceptor(reg.UnaryClientInterceptor()),
 	)
 	if err != nil {
 		logger.Error("failed to create wallet gRPC client", "err", err, "addr", cfg.WalletAddr)
@@ -73,6 +93,7 @@ func main() {
 		IPLimiter:   gateway.NewLimiter(rdb, "rl:ip", cfg.IPRateLimit, time.Minute),
 		UserLimiter: gateway.NewLimiter(rdb, "rl:user", cfg.UserRateLimit, time.Minute),
 		CORSOrigins: cfg.CORSOrigins,
+		Metrics:     reg,
 	})
 
 	srv := &http.Server{
@@ -106,6 +127,9 @@ func main() {
 	_ = walletClient.Close()
 	if rdb != nil {
 		_ = rdb.Close()
+	}
+	if err := tp.Shutdown(shutdownCtx); err != nil {
+		logger.Warn("telemetry shutdown failed", "err", err)
 	}
 	logger.Info("gateway stopped")
 }

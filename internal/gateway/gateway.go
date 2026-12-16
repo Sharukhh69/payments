@@ -18,6 +18,7 @@ import (
 	walletv1 "github.com/sharukhh69/payment/gen/wallet/v1"
 	"github.com/sharukhh69/payment/internal/platform/authn"
 	"github.com/sharukhh69/payment/internal/platform/httpx"
+	"github.com/sharukhh69/payment/internal/platform/metrics"
 	"github.com/sharukhh69/payment/internal/wallet/walletclient"
 )
 
@@ -39,6 +40,7 @@ type Options struct {
 	UserLimiter  *Limiter
 	CORSOrigins  []string
 	ReadyCheck   func(ctx context.Context) error
+	Metrics      *metrics.Registry
 }
 
 // New builds the complete API Gateway http.Handler.
@@ -102,6 +104,9 @@ func New(opts Options) http.Handler {
 		}
 		_ = httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 	})
+	if opts.Metrics != nil {
+		mux.Handle("GET /metrics", opts.Metrics.Handler())
+	}
 
 	// Public auth routes (IP rate-limited)
 	mux.Handle("POST /v1/auth/register", publicAuth)
@@ -121,13 +126,19 @@ func New(opts Options) http.Handler {
 
 	mux.HandleFunc("/", httpx.NotFound)
 
-	return httpx.Chain(
-		mux,
+	mws := []httpx.Middleware{
 		httpx.RequestID,
+		httpx.Tracing("gateway"),
+	}
+	if opts.Metrics != nil {
+		mws = append(mws, opts.Metrics.HTTPMiddleware())
+	}
+	mws = append(mws,
 		httpx.AccessLog(opts.Logger),
 		httpx.Recover(opts.Logger),
 		CORS(opts.CORSOrigins),
 	)
+	return httpx.Chain(mux, mws...)
 }
 
 type gatewayHandlers struct {

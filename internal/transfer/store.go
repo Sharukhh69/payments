@@ -247,7 +247,7 @@ func enqueueTransferEvent(ctx context.Context, q *transferdb.Queries, t transfer
 		}
 	}
 
-	ev, err := events.New(evType, t.ID, data)
+	ev, err := events.NewContext(ctx, evType, t.ID, data)
 	if err != nil {
 		return err
 	}

@@ -22,6 +22,7 @@ type walletConfig struct {
 	NATSURL          string
 	NATSReplicas     int
 	JWTPublicKeyFile string
+	Telemetry        config.TelemetryConfig
 }
 
 func loadConfig() (walletConfig, error) {
@@ -61,6 +62,7 @@ func loadConfig() (walletConfig, error) {
 		NATSURL:          env.String("WALLET_NATS_URL", "nats://localhost:4222"),
 		NATSReplicas:     natsReplicas,
 		JWTPublicKeyFile: env.Required("WALLET_JWT_PUBLIC_KEY_FILE"),
+		Telemetry:        env.Telemetry(),
 	}
 
 	if err := env.Err(); err != nil {

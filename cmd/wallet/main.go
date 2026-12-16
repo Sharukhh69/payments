@@ -22,10 +22,12 @@ import (
 	"github.com/sharukhh69/payment/internal/platform/httpx"
 	"github.com/sharukhh69/payment/internal/platform/idempotency"
 	"github.com/sharukhh69/payment/internal/platform/logging"
+	"github.com/sharukhh69/payment/internal/platform/metrics"
 	"github.com/sharukhh69/payment/internal/platform/natsx"
 	"github.com/sharukhh69/payment/internal/platform/outbox"
 	"github.com/sharukhh69/payment/internal/platform/postgres"
 	platformredis "github.com/sharukhh69/payment/internal/platform/redis"
+	"github.com/sharukhh69/payment/internal/platform/telemetry"
 	"github.com/sharukhh69/payment/internal/wallet"
 	"github.com/sharukhh69/payment/internal/wallet/walletevents"
 )
@@ -59,6 +61,21 @@ func main() {
 	)
 	defer stop()
 
+	tp, err := telemetry.Init(ctx, telemetry.Options{
+		ServiceName:    "wallet",
+		ServiceVersion: version,
+		Environment:    cfg.Env,
+		Enabled:        cfg.Telemetry.Enabled,
+		Endpoint:       cfg.Telemetry.Endpoint,
+		Protocol:       cfg.Telemetry.Protocol,
+		Insecure:       cfg.Telemetry.Insecure,
+		SampleRate:     cfg.Telemetry.SampleRate,
+	})
+	if err != nil {
+		logger.Error("failed to initialize telemetry", "err", err)
+		os.Exit(1)
+	}
+
 	pool, err := postgres.NewPool(ctx, cfg.DatabaseURL, cfg.DBMaxConns)
 	if err != nil {
 		logger.Error("failed to connect to postgres", "err", err)
@@ -84,18 +101,23 @@ func main() {
 		os.Exit(1)
 	}
 
+	reg := metrics.NewRegistry("wallet")
+
 	relayCtx, cancelRelay := context.WithCancel(context.Background())
 	relayDone := make(chan struct{})
 	go func() {
 		defer close(relayDone)
-		outbox.NewRelay(pool, js, logger).Run(relayCtx)
+		outbox.NewRelay(pool, js, logger, outbox.WithMetrics(reg, "wallet")).Run(relayCtx)
 	}()
 
+	walletMetrics := wallet.NewMetrics(reg)
 	store := wallet.NewStore(pool)
 	svc := wallet.NewService(store)
+	svc.SetMetrics(walletMetrics)
 
 	// HTTP server
 	mux := http.NewServeMux()
+	mux.Handle("GET /metrics", reg.Handler())
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		_ = httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
@@ -119,6 +141,8 @@ func main() {
 		Handler: httpx.Chain(
 			mux,
 			httpx.RequestID,
+			httpx.Tracing("wallet"),
+			reg.HTTPMiddleware(),
 			httpx.AccessLog(logger),
 			httpx.Recover(logger),
 		),
@@ -134,14 +158,17 @@ func main() {
 
 	grpcSrv := grpcx.NewServer(
 		logger,
+		reg.UnaryServerInterceptor(),
 		authn.UnaryInterceptor(
 			verifier,
 			healthpb.Health_ServiceDesc.ServiceName,
 			walletv1.HoldService_ServiceDesc.ServiceName,
 		),
 	)
+	holdSrv := wallet.NewHoldGRPCServer(store)
+	holdSrv.SetMetrics(walletMetrics)
 	walletv1.RegisterWalletServiceServer(grpcSrv, wallet.NewGRPCServer(svc, idemStore))
-	walletv1.RegisterHoldServiceServer(grpcSrv, wallet.NewHoldGRPCServer(store))
+	walletv1.RegisterHoldServiceServer(grpcSrv, holdSrv)
 
 	healthSrv := health.NewServer()
 	healthSrv.SetServingStatus("", healthpb.HealthCheckResponse_SERVING)
@@ -205,5 +232,8 @@ func main() {
 		}
 	}
 	pool.Close()
+	if err := tp.Shutdown(shutdownCtx); err != nil {
+		logger.Warn("telemetry shutdown failed", "err", err)
+	}
 	logger.Info("server stopped")
 }

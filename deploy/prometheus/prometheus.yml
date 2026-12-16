@@ -1,0 +1,28 @@
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  - job_name: gateway
+    static_configs:
+      - targets: ["host.docker.internal:8080"]
+
+  - job_name: wallet
+    static_configs:
+      - targets: ["host.docker.internal:8081"]
+
+  - job_name: auth
+    static_configs:
+      - targets: ["host.docker.internal:8082"]
+
+  - job_name: transfer
+    static_configs:
+      - targets: ["host.docker.internal:8083"]
+
+  - job_name: notification
+    static_configs:
+      - targets: ["host.docker.internal:8084"]

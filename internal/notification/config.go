@@ -28,6 +28,7 @@ type Config struct {
 	MaxRetries      int
 	RetryBaseDelay  time.Duration
 	RetryMaxDelay   time.Duration
+	Telemetry       config.TelemetryConfig
 }
 
 // LoadConfig loads and validates notification service configuration from lookup.
@@ -99,6 +100,7 @@ func LoadConfig(lookup func(string) (string, bool)) (Config, error) {
 		MaxRetries:      maxRetries,
 		RetryBaseDelay:  retryBase,
 		RetryMaxDelay:   retryMax,
+		Telemetry:       env.Telemetry(),
 	}
 
 	if err := env.Err(); err != nil {

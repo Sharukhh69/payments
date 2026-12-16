@@ -27,12 +27,18 @@ var (
 // HoldGRPCServer implements walletv1.HoldServiceServer.
 type HoldGRPCServer struct {
 	walletv1.UnimplementedHoldServiceServer
-	store *Store
+	store   *Store
+	metrics *Metrics
 }
 
 // NewHoldGRPCServer creates a HoldService gRPC server backed by store.
 func NewHoldGRPCServer(store *Store) *HoldGRPCServer {
 	return &HoldGRPCServer{store: store}
+}
+
+// SetMetrics attaches Prometheus ledger metrics to HoldGRPCServer.
+func (s *HoldGRPCServer) SetMetrics(m *Metrics) {
+	s.metrics = m
 }
 
 func toProtoHoldStatus(s string) walletv1.HoldStatus {
@@ -196,6 +202,7 @@ func (s *HoldGRPCServer) Hold(ctx context.Context, req *walletv1.HoldRequest) (*
 		}
 		return nil
 	})
+	s.metrics.recordOp("hold", err)
 	if err != nil {
 		return nil, err
 	}
@@ -311,6 +318,7 @@ func (s *HoldGRPCServer) Capture(ctx context.Context, req *walletv1.CaptureReque
 			},
 		)
 	})
+	s.metrics.recordOp("capture", err)
 	if err != nil {
 		return nil, err
 	}
@@ -386,6 +394,7 @@ func (s *HoldGRPCServer) Release(ctx context.Context, req *walletv1.ReleaseReque
 		}
 		return nil
 	})
+	s.metrics.recordOp("release", err)
 	if err != nil {
 		return nil, err
 	}

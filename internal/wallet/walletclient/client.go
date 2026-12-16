@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"google.golang.org/grpc"
 
 	walletv1 "github.com/sharukhh69/payment/gen/wallet/v1"
@@ -63,6 +64,7 @@ type Client struct {
 // default 3-second per-call deadline.
 func New(target string, opts ...grpc.DialOption) (*Client, error) {
 	baseOpts := []grpc.DialOption{
+		grpc.WithStatsHandler(otelgrpc.NewClientHandler()),
 		grpc.WithDefaultServiceConfig(serviceConfigJSON),
 		grpc.WithChainUnaryInterceptor(
 			grpcx.PropagateRequestID(),
