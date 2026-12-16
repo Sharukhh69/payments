@@ -16,6 +16,7 @@ import (
 	"github.com/sharukhh69/payment/internal/platform/authn"
 	"github.com/sharukhh69/payment/internal/platform/httpx"
 	"github.com/sharukhh69/payment/internal/platform/logging"
+	"github.com/sharukhh69/payment/internal/platform/metrics"
 	"github.com/sharukhh69/payment/internal/platform/natsx"
 	"github.com/sharukhh69/payment/internal/platform/outbox"
 	"github.com/sharukhh69/payment/internal/platform/postgres"
@@ -85,9 +86,12 @@ func main() {
 		os.Exit(1)
 	}
 
+	reg := metrics.NewRegistry("transfer")
+
 	walletClient, err := walletclient.New(
 		cfg.WalletAddr,
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithChainUnaryInterceptor(reg.UnaryClientInterceptor()),
 	)
 	if err != nil {
 		logger.Error("failed to create wallet gRPC client", "err", err, "addr", cfg.WalletAddr)
@@ -95,7 +99,12 @@ func main() {
 	}
 
 	store := transfer.NewStore(pool)
-	orch := transfer.NewOrchestrator(store, transfer.NewGRPCWalletClient(walletClient), logger)
+	orch := transfer.NewOrchestrator(
+		store,
+		transfer.NewGRPCWalletClient(walletClient),
+		logger,
+		transfer.WithMetrics(transfer.NewMetrics(reg)),
+	)
 
 	orchCtx, cancelOrch := context.WithCancel(context.Background())
 	orchDone := make(chan struct{})
@@ -108,10 +117,11 @@ func main() {
 	relayDone := make(chan struct{})
 	go func() {
 		defer close(relayDone)
-		outbox.NewRelay(pool, js, logger).Run(relayCtx)
+		outbox.NewRelay(pool, js, logger, outbox.WithMetrics(reg, "transfer")).Run(relayCtx)
 	}()
 
 	mux := http.NewServeMux()
+	mux.Handle("GET /metrics", reg.Handler())
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		_ = httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
@@ -136,6 +146,7 @@ func main() {
 			mux,
 			httpx.RequestID,
 			httpx.Tracing("transfer"),
+			reg.HTTPMiddleware(),
 			httpx.AccessLog(logger),
 			httpx.Recover(logger),
 		),

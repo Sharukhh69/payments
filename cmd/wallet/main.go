@@ -22,6 +22,7 @@ import (
 	"github.com/sharukhh69/payment/internal/platform/httpx"
 	"github.com/sharukhh69/payment/internal/platform/idempotency"
 	"github.com/sharukhh69/payment/internal/platform/logging"
+	"github.com/sharukhh69/payment/internal/platform/metrics"
 	"github.com/sharukhh69/payment/internal/platform/natsx"
 	"github.com/sharukhh69/payment/internal/platform/outbox"
 	"github.com/sharukhh69/payment/internal/platform/postgres"
@@ -100,18 +101,23 @@ func main() {
 		os.Exit(1)
 	}
 
+	reg := metrics.NewRegistry("wallet")
+
 	relayCtx, cancelRelay := context.WithCancel(context.Background())
 	relayDone := make(chan struct{})
 	go func() {
 		defer close(relayDone)
-		outbox.NewRelay(pool, js, logger).Run(relayCtx)
+		outbox.NewRelay(pool, js, logger, outbox.WithMetrics(reg, "wallet")).Run(relayCtx)
 	}()
 
+	walletMetrics := wallet.NewMetrics(reg)
 	store := wallet.NewStore(pool)
 	svc := wallet.NewService(store)
+	svc.SetMetrics(walletMetrics)
 
 	// HTTP server
 	mux := http.NewServeMux()
+	mux.Handle("GET /metrics", reg.Handler())
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		_ = httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
@@ -136,6 +142,7 @@ func main() {
 			mux,
 			httpx.RequestID,
 			httpx.Tracing("wallet"),
+			reg.HTTPMiddleware(),
 			httpx.AccessLog(logger),
 			httpx.Recover(logger),
 		),
@@ -151,14 +158,17 @@ func main() {
 
 	grpcSrv := grpcx.NewServer(
 		logger,
+		reg.UnaryServerInterceptor(),
 		authn.UnaryInterceptor(
 			verifier,
 			healthpb.Health_ServiceDesc.ServiceName,
 			walletv1.HoldService_ServiceDesc.ServiceName,
 		),
 	)
+	holdSrv := wallet.NewHoldGRPCServer(store)
+	holdSrv.SetMetrics(walletMetrics)
 	walletv1.RegisterWalletServiceServer(grpcSrv, wallet.NewGRPCServer(svc, idemStore))
-	walletv1.RegisterHoldServiceServer(grpcSrv, wallet.NewHoldGRPCServer(store))
+	walletv1.RegisterHoldServiceServer(grpcSrv, holdSrv)
 
 	healthSrv := health.NewServer()
 	healthSrv.SetServingStatus("", healthpb.HealthCheckResponse_SERVING)

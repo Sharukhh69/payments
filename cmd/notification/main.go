@@ -17,6 +17,7 @@ import (
 	"github.com/sharukhh69/payment/internal/notification"
 	"github.com/sharukhh69/payment/internal/platform/httpx"
 	"github.com/sharukhh69/payment/internal/platform/logging"
+	"github.com/sharukhh69/payment/internal/platform/metrics"
 	"github.com/sharukhh69/payment/internal/platform/natsx"
 	"github.com/sharukhh69/payment/internal/platform/postgres"
 	"github.com/sharukhh69/payment/internal/platform/telemetry"
@@ -90,9 +91,12 @@ func main() {
 		os.Exit(1)
 	}
 
+	reg := metrics.NewRegistry("notification")
+
 	authClient, err := authclient.New(
 		cfg.AuthAddr,
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithChainUnaryInterceptor(reg.UnaryClientInterceptor()),
 	)
 	if err != nil {
 		logger.Error("failed to create auth gRPC client", "err", err, "addr", cfg.AuthAddr)
@@ -102,12 +106,14 @@ func main() {
 	walletClient, err := walletclient.New(
 		cfg.WalletAddr,
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithChainUnaryInterceptor(reg.UnaryClientInterceptor()),
 	)
 	if err != nil {
 		logger.Error("failed to create wallet gRPC client", "err", err, "addr", cfg.WalletAddr)
 		os.Exit(1)
 	}
 
+	notifMetrics := notification.NewMetrics(reg)
 	store := notification.NewPostgresStore(pool)
 	sender := notification.NewSMTPSender(cfg.SMTPHost, cfg.SMTPPort, cfg.SMTPFrom, cfg.SMTPTimeout)
 	svc := notification.NewService(
@@ -117,6 +123,7 @@ func main() {
 		sender,
 		logger,
 	)
+	svc.SetMetrics(notifMetrics)
 
 	consumer := notification.NewConsumer(
 		svc,
@@ -127,6 +134,7 @@ func main() {
 		cfg.RetryBaseDelay,
 		cfg.RetryMaxDelay,
 	)
+	consumer.SetMetrics(notifMetrics)
 
 	ccTransfer, err := consumer.StartStreamConsumer(ctx, transferStream, "notification-transfer")
 	if err != nil {
@@ -140,6 +148,7 @@ func main() {
 	}
 
 	mux := http.NewServeMux()
+	mux.Handle("GET /metrics", reg.Handler())
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		_ = httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
@@ -163,6 +172,7 @@ func main() {
 			mux,
 			httpx.RequestID,
 			httpx.Tracing("notification"),
+			reg.HTTPMiddleware(),
 			httpx.AccessLog(logger),
 			httpx.Recover(logger),
 		),

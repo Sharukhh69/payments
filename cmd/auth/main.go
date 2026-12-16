@@ -23,6 +23,7 @@ import (
 	"github.com/sharukhh69/payment/internal/platform/grpcx"
 	"github.com/sharukhh69/payment/internal/platform/httpx"
 	"github.com/sharukhh69/payment/internal/platform/logging"
+	"github.com/sharukhh69/payment/internal/platform/metrics"
 	"github.com/sharukhh69/payment/internal/platform/postgres"
 	"github.com/sharukhh69/payment/internal/platform/telemetry"
 )
@@ -89,8 +90,10 @@ func main() {
 		os.Exit(1)
 	}
 
+	reg := metrics.NewRegistry("auth")
 	mux := http.NewServeMux()
 
+	mux.Handle("GET /metrics", reg.Handler())
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		_ = httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
@@ -118,6 +121,7 @@ func main() {
 		mux,
 		httpx.RequestID,
 		httpx.Tracing("auth"),
+		reg.HTTPMiddleware(),
 		httpx.AccessLog(logger),
 		httpx.Recover(logger),
 	)
@@ -134,7 +138,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	grpcSrv := grpcx.NewServer(logger)
+	grpcSrv := grpcx.NewServer(logger, reg.UnaryServerInterceptor())
 	authv1.RegisterAuthServiceServer(grpcSrv, auth.NewGRPCServer(svc))
 
 	healthSrv := health.NewServer()

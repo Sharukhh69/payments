@@ -59,9 +59,15 @@ type Consumer struct {
 	store      Store
 	js         jetstream.JetStream
 	logger     *slog.Logger
+	metrics    *Metrics
 	maxRetries int
 	baseDelay  time.Duration
 	maxDelay   time.Duration
+}
+
+// SetMetrics attaches Prometheus consumer/DLQ metrics to Consumer.
+func (c *Consumer) SetMetrics(m *Metrics) {
+	c.metrics = m
 }
 
 // NewConsumer creates a JetStream Consumer.
@@ -115,6 +121,9 @@ func (c *Consumer) HandleMessage(ctx context.Context, msg jetstream.Msg) {
 
 	err := c.svc.ProcessEvent(msgCtx, msg.Subject(), msg.Data())
 	if err == nil {
+		if c.metrics != nil {
+			c.metrics.consumerTotal.WithLabelValues(msg.Subject(), "acked").Inc()
+		}
 		if ackErr := msg.Ack(); ackErr != nil && c.logger != nil {
 			c.logger.WarnContext(msgCtx, "failed to ack message", "subject", msg.Subject(), "err", ackErr)
 		}
@@ -138,12 +147,19 @@ func (c *Consumer) HandleMessage(ctx context.Context, msg jetstream.Msg) {
 			return
 		}
 
+		if c.metrics != nil {
+			c.metrics.consumerTotal.WithLabelValues(msg.Subject(), "dlq").Inc()
+			c.metrics.dlqItems.Inc()
+		}
 		if ackErr := msg.Ack(); ackErr != nil && c.logger != nil {
 			c.logger.WarnContext(msgCtx, "failed to ack message after DLQ handoff", "subject", msg.Subject(), "err", ackErr)
 		}
 		return
 	}
 
+	if c.metrics != nil {
+		c.metrics.consumerTotal.WithLabelValues(msg.Subject(), "retried").Inc()
+	}
 	delay := BackoffDelay(attempt, c.baseDelay, c.maxDelay)
 	if c.logger != nil {
 		c.logger.WarnContext(msgCtx, "notification delivery failed; scheduling retry",

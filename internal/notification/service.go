@@ -86,11 +86,17 @@ func (g *GRPCWalletOwnerLookup) GetWalletOwner(ctx context.Context, walletID uui
 // Service processes payment/transfer events into idempotent email notifications
 // and manages dead-letter inspection and replay.
 type Service struct {
-	store  Store
-	users  UserLookup
-	wallet WalletOwnerLookup
-	sender EmailSender
-	logger *slog.Logger
+	store   Store
+	users   UserLookup
+	wallet  WalletOwnerLookup
+	sender  EmailSender
+	logger  *slog.Logger
+	metrics *Metrics
+}
+
+// SetMetrics attaches Prometheus notification metrics to Service.
+func (s *Service) SetMetrics(m *Metrics) {
+	s.metrics = m
 }
 
 // NewService constructs a notification Service.
@@ -134,15 +140,21 @@ func (s *Service) ProcessEvent(ctx context.Context, subject string, rawPayload [
 
 	switch ev.Type {
 	case transferevents.TypeTransferCompleted:
-		if err := s.handleTransferCompleted(ctx, ev.Data); err != nil {
+		err = s.handleTransferCompleted(ctx, ev.Data)
+		s.recordEmailOutcome(ev.Type, err)
+		if err != nil {
 			return err
 		}
 	case transferevents.TypeTransferFailed:
-		if err := s.handleTransferFailed(ctx, ev.Data); err != nil {
+		err = s.handleTransferFailed(ctx, ev.Data)
+		s.recordEmailOutcome(ev.Type, err)
+		if err != nil {
 			return err
 		}
 	case walletevents.TypeDepositCompleted:
-		if err := s.handleDepositCompleted(ctx, ev.Data); err != nil {
+		err = s.handleDepositCompleted(ctx, ev.Data)
+		s.recordEmailOutcome(ev.Type, err)
+		if err != nil {
 			return err
 		}
 	default:
@@ -262,6 +274,17 @@ func (s *Service) handleDepositCompleted(ctx context.Context, raw json.RawMessag
 	})
 }
 
+func (s *Service) recordEmailOutcome(eventType string, err error) {
+	if s.metrics == nil {
+		return
+	}
+	status := "sent"
+	if err != nil {
+		status = "failed"
+	}
+	s.metrics.emailsTotal.WithLabelValues(eventType, status).Inc()
+}
+
 // ListDeadLetters returns dead-lettered notifications filtered by status.
 func (s *Service) ListDeadLetters(ctx context.Context, status string, limit, offset int32) ([]DeadLetter, error) {
 	if limit <= 0 || limit > 100 {
@@ -290,6 +313,9 @@ func (s *Service) ReplayDeadLetter(ctx context.Context, id uuid.UUID) (DeadLette
 	}
 
 	if err := s.ProcessEvent(ctx, dl.Subject, dl.Payload); err != nil {
+		if s.metrics != nil {
+			s.metrics.dlqReplays.WithLabelValues("failed").Inc()
+		}
 		updated, recErr := s.store.RecordDeadLetterRetryFailure(ctx, id, err.Error())
 		if recErr != nil {
 			return dl, fmt.Errorf("replay failed (%w); also failed to record error: %v", err, recErr)
@@ -297,7 +323,12 @@ func (s *Service) ReplayDeadLetter(ctx context.Context, id uuid.UUID) (DeadLette
 		return updated, err
 	}
 
-	return s.store.MarkDeadLetterResolved(ctx, id)
+	resolved, err := s.store.MarkDeadLetterResolved(ctx, id)
+	if err == nil && s.metrics != nil {
+		s.metrics.dlqReplays.WithLabelValues("resolved").Inc()
+		s.metrics.dlqItems.Dec()
+	}
+	return resolved, err
 }
 
 // ReplayPendingDeadLetters replays up to limit pending DLQ entries.

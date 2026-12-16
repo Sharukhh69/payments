@@ -37,8 +37,9 @@ type EntryPage struct {
 
 // Service implements wallet domain operations and validation.
 type Service struct {
-	store *Store
-	user  *uuid.UUID
+	store   *Store
+	user    *uuid.UUID
+	metrics *Metrics
 }
 
 // NewService creates a new Service backed by store.
@@ -46,14 +47,19 @@ func NewService(store *Store) *Service {
 	return &Service{store: store}
 }
 
+// SetMetrics attaches Prometheus ledger metrics to Service.
+func (s *Service) SetMetrics(m *Metrics) {
+	s.metrics = m
+}
+
 // As returns a copy of Service scoped to userID for ownership checks.
 func (s *Service) As(userID uuid.UUID) *Service {
-	return &Service{store: s.store, user: &userID}
+	return &Service{store: s.store, user: &userID, metrics: s.metrics}
 }
 
 // WithTx returns a Service whose Store is bound to tx, preserving user scope.
 func (s *Service) WithTx(tx pgx.Tx) *Service {
-	return &Service{store: s.store.WithTx(tx), user: s.user}
+	return &Service{store: s.store.WithTx(tx), user: s.user, metrics: s.metrics}
 }
 
 func isValidCurrency(c string) bool {
@@ -171,7 +177,9 @@ func (s *Service) Deposit(ctx context.Context, walletID uuid.UUID, amount Money)
 		return PostedTransaction{}, fmt.Errorf("lookup settlement account: %w", err)
 	}
 
-	return s.store.Deposit(ctx, settlement.ID, w.ID, amount.Amount, w.Currency)
+	posted, err := s.store.Deposit(ctx, settlement.ID, w.ID, amount.Amount, w.Currency)
+	s.metrics.recordOp("deposit", err)
+	return posted, err
 }
 
 // Entries returns a keyset-paginated list of entries for a wallet.
@@ -267,5 +275,7 @@ func (s *Service) Transfer(ctx context.Context, fromIDStr, toIDStr string, amoun
 		return PostedTransaction{}, ve.Err()
 	}
 
-	return s.store.Transfer(ctx, fromID, toID, amount.Amount, amount.Currency)
+	posted, err := s.store.Transfer(ctx, fromID, toID, amount.Amount, amount.Currency)
+	s.metrics.recordOp("transfer", err)
+	return posted, err
 }

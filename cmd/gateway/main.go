@@ -16,6 +16,7 @@ import (
 	"github.com/sharukhh69/payment/internal/gateway"
 	"github.com/sharukhh69/payment/internal/platform/authn"
 	"github.com/sharukhh69/payment/internal/platform/logging"
+	"github.com/sharukhh69/payment/internal/platform/metrics"
 	platformredis "github.com/sharukhh69/payment/internal/platform/redis"
 	"github.com/sharukhh69/payment/internal/platform/telemetry"
 	"github.com/sharukhh69/payment/internal/wallet/walletclient"
@@ -71,9 +72,12 @@ func main() {
 		rdb = nil
 	}
 
+	reg := metrics.NewRegistry("gateway")
+
 	walletClient, err := walletclient.New(
 		cfg.WalletAddr,
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithChainUnaryInterceptor(reg.UnaryClientInterceptor()),
 	)
 	if err != nil {
 		logger.Error("failed to create wallet gRPC client", "err", err, "addr", cfg.WalletAddr)
@@ -89,6 +93,7 @@ func main() {
 		IPLimiter:   gateway.NewLimiter(rdb, "rl:ip", cfg.IPRateLimit, time.Minute),
 		UserLimiter: gateway.NewLimiter(rdb, "rl:user", cfg.UserRateLimit, time.Minute),
 		CORSOrigins: cfg.CORSOrigins,
+		Metrics:     reg,
 	})
 
 	srv := &http.Server{
