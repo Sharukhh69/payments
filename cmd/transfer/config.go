@@ -20,6 +20,7 @@ type transferConfig struct {
 	WalletAddr       string
 	NATSURL          string
 	NATSReplicas     int
+	RedisURL         string
 	JWTPublicKeyFile string
 	Telemetry        config.TelemetryConfig
 }
@@ -59,6 +60,7 @@ func loadConfig() (transferConfig, error) {
 		WalletAddr:       env.String("TRANSFER_WALLET_ADDR", "localhost:9081"),
 		NATSURL:          env.String("TRANSFER_NATS_URL", "nats://localhost:4222"),
 		NATSReplicas:     natsReplicas,
+		RedisURL:         env.String("TRANSFER_REDIS_URL", ""),
 		JWTPublicKeyFile: env.Required("TRANSFER_JWT_PUBLIC_KEY_FILE"),
 		Telemetry:        env.Telemetry(),
 	}

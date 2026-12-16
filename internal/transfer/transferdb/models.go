@@ -42,6 +42,19 @@ type Transfer struct {
 	QuotedAt       *time.Time  `json:"quoted_at"`
 }
 
+type TransferRiskAssessment struct {
+	ID           uuid.UUID   `json:"id"`
+	TransferID   uuid.UUID   `json:"transfer_id"`
+	Decision     string      `json:"decision"`
+	Score        int32       `json:"score"`
+	Reasons      []byte      `json:"reasons"`
+	EvaluatedAt  time.Time   `json:"evaluated_at"`
+	ReviewedBy   *uuid.UUID  `json:"reviewed_by"`
+	ReviewAction pgtype.Text `json:"review_action"`
+	ReviewNote   pgtype.Text `json:"review_note"`
+	ReviewedAt   *time.Time  `json:"reviewed_at"`
+}
+
 type TransferStep struct {
 	ID         int64       `json:"id"`
 	TransferID uuid.UUID   `json:"transfer_id"`

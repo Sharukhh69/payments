@@ -4,18 +4,21 @@ package transfer
 type State string
 
 const (
-	StatePending      State = "pending"
-	StateFundsHeld    State = "funds_held"
-	StateCompleted    State = "completed"
-	StateCompensating State = "compensating"
-	StateReversed     State = "reversed"
-	StateFailed       State = "failed"
+	StatePending       State = "pending"
+	StatePendingReview State = "pending_review"
+	StateFundsHeld     State = "funds_held"
+	StateCompleted     State = "completed"
+	StateCompensating  State = "compensating"
+	StateReversed      State = "reversed"
+	StateFailed        State = "failed"
+	StateDeclined      State = "declined"
 )
 
 var validTransitions = map[State][]State{
-	StatePending:      {StateFundsHeld, StateFailed},
-	StateFundsHeld:    {StateCompleted, StateCompensating},
-	StateCompensating: {StateReversed},
+	StatePending:       {StateFundsHeld, StatePendingReview, StateDeclined, StateFailed},
+	StatePendingReview: {StatePending, StateDeclined},
+	StateFundsHeld:     {StateCompleted, StateCompensating},
+	StateCompensating:  {StateReversed},
 }
 
 // CanTransition reports whether transitioning from -> to is permitted by the
@@ -31,5 +34,5 @@ func CanTransition(from, to State) bool {
 
 // IsTerminal reports whether s is a final saga state.
 func IsTerminal(s State) bool {
-	return s == StateCompleted || s == StateReversed || s == StateFailed
+	return s == StateCompleted || s == StateReversed || s == StateFailed || s == StateDeclined
 }

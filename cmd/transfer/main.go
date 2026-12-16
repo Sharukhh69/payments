@@ -20,7 +20,9 @@ import (
 	"github.com/sharukhh69/payment/internal/platform/natsx"
 	"github.com/sharukhh69/payment/internal/platform/outbox"
 	"github.com/sharukhh69/payment/internal/platform/postgres"
+	"github.com/sharukhh69/payment/internal/platform/redis"
 	"github.com/sharukhh69/payment/internal/platform/telemetry"
+	"github.com/sharukhh69/payment/internal/risk"
 	"github.com/sharukhh69/payment/internal/transfer"
 	"github.com/sharukhh69/payment/internal/transfer/transferevents"
 	"github.com/sharukhh69/payment/internal/wallet/walletclient"
@@ -137,7 +139,21 @@ func main() {
 		_ = httpx.WriteJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 	})
 
-	transfer.NewHandler(store, orch).RegisterRoutes(mux, verifier)
+	var velStore risk.VelocityStore = risk.NewMemoryVelocityStore()
+	if cfg.RedisURL != "" {
+		rdb, rErr := redis.NewClient(ctx, cfg.RedisURL, logger)
+		if rErr != nil {
+			logger.Warn("failed to connect to redis for risk velocity; falling back to in-memory store", "err", rErr)
+		} else {
+			defer func() { _ = rdb.Close() }()
+			velStore = risk.NewRedisVelocityStore(rdb)
+		}
+	}
+	riskEngine := risk.NewEngine(risk.DefaultConfig(), velStore, risk.WithMetrics(risk.NewMetrics(reg)))
+
+	transferHandler := transfer.NewHandler(store, orch)
+	transferHandler.SetRiskEvaluator(riskEngine)
+	transferHandler.RegisterRoutes(mux, verifier)
 	mux.HandleFunc("/", httpx.NotFound)
 
 	srv := &http.Server{

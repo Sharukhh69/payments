@@ -12,6 +12,7 @@ import (
 	"github.com/sharukhh69/payment/internal/platform/apperr"
 	"github.com/sharukhh69/payment/internal/platform/authn"
 	"github.com/sharukhh69/payment/internal/platform/httpx"
+	"github.com/sharukhh69/payment/internal/risk"
 	"github.com/sharukhh69/payment/internal/transfer/transferdb"
 )
 
@@ -22,6 +23,7 @@ type Handler struct {
 	store *Store
 	orch  *Orchestrator
 	fx    fx.Provider
+	risk  risk.Evaluator
 }
 
 // NewHandler creates a transfer HTTP handler. orch may be nil in unit tests.
@@ -36,11 +38,17 @@ func (h *Handler) SetFXProvider(p fx.Provider) {
 	}
 }
 
+// SetRiskEvaluator attaches a pre-transfer risk evaluator.
+func (h *Handler) SetRiskEvaluator(e risk.Evaluator) {
+	h.risk = e
+}
+
 // RegisterRoutes mounts /v1/transfers and /v1/fx routes behind authn.Require(verifier).
 func (h *Handler) RegisterRoutes(mux *http.ServeMux, verifier *authn.Verifier) {
 	v1 := http.NewServeMux()
 	v1.Handle("POST /v1/transfers", httpx.HandlerFunc(h.createTransfer))
 	v1.Handle("GET /v1/transfers/{id}", httpx.HandlerFunc(h.getTransfer))
+	v1.Handle("POST /v1/transfers/{id}/review", httpx.HandlerFunc(h.reviewTransfer))
 	v1.Handle("GET /v1/fx/rates", httpx.HandlerFunc(h.listFXRates))
 	v1.Handle("POST /v1/fx/quote", httpx.HandlerFunc(h.quoteFX))
 
@@ -213,16 +221,101 @@ func (h *Handler) createTransfer(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 
-	if !replayed && h.orch != nil {
+	if replayed {
+		w.Header().Set("Idempotent-Replayed", "true")
+		if State(t.State) == StateDeclined {
+			reason := "transfer declined by risk policy"
+			if t.FailureReason.Valid && t.FailureReason.String != "" {
+				reason = t.FailureReason.String
+			}
+			return httpx.NewError(http.StatusUnprocessableEntity, "transfer_declined", reason)
+		}
+		w.Header().Set("Location", fmt.Sprintf("/v1/transfers/%s", t.ID))
+		return httpx.WriteJSON(w, http.StatusAccepted, toTransferResponse(t))
+	}
+
+	if h.risk != nil {
+		res, rErr := h.risk.Evaluate(r.Context(), risk.Input{
+			TransferID:     t.ID,
+			UserID:         caller,
+			FromWalletID:   fromID,
+			ToWalletID:     toID,
+			Amount:         req.Amount,
+			Currency:       req.Currency,
+			TargetAmount:   targetAmount,
+			TargetCurrency: targetCurrency,
+			IdempotencyKey: idemKey,
+		})
+		if rErr != nil {
+			return fmt.Errorf("evaluate transfer risk: %w", rErr)
+		}
+		if saveErr := h.store.SaveRiskAssessment(r.Context(), t.ID, res); saveErr != nil {
+			return saveErr
+		}
+
+		switch res.Decision {
+		case risk.DecisionDecline:
+			reason := res.FormatReasons()
+			if _, advErr := h.store.Advance(r.Context(), t.ID, StatePending, t.Version, StateDeclined, &reason, time.Now().UTC()); advErr != nil {
+				return advErr
+			}
+			return httpx.NewError(http.StatusUnprocessableEntity, "transfer_declined", reason)
+		case risk.DecisionReview:
+			reason := res.FormatReasons()
+			updated, advErr := h.store.Advance(r.Context(), t.ID, StatePending, t.Version, StatePendingReview, &reason, time.Now().UTC())
+			if advErr != nil {
+				return advErr
+			}
+			w.Header().Set("Location", fmt.Sprintf("/v1/transfers/%s", updated.ID))
+			return httpx.WriteJSON(w, http.StatusAccepted, toTransferResponse(updated))
+		}
+	}
+
+	if h.orch != nil {
 		o := h.orch
 		o.Notify()
 	}
 
-	if replayed {
-		w.Header().Set("Idempotent-Replayed", "true")
-	}
 	w.Header().Set("Location", fmt.Sprintf("/v1/transfers/%s", t.ID))
 	return httpx.WriteJSON(w, http.StatusAccepted, toTransferResponse(t))
+}
+
+func (h *Handler) reviewTransfer(w http.ResponseWriter, r *http.Request) error {
+	reviewer, ok := authn.UserID(r.Context())
+	if !ok {
+		return apperr.ErrUnauthenticated
+	}
+
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil || id == uuid.Nil {
+		var ve apperr.ValidationError
+		ve.Add("id", "must be a valid non-nil UUID")
+		return ve.Err()
+	}
+
+	var req struct {
+		Action string `json:"action"`
+		Note   string `json:"note"`
+	}
+	if err := httpx.DecodeJSON(w, r, &req); err != nil {
+		return err
+	}
+	if req.Action != "approve" && req.Action != "reject" {
+		var ve apperr.ValidationError
+		ve.Add("action", "must be 'approve' or 'reject'")
+		return ve.Err()
+	}
+
+	approve := req.Action == "approve"
+	updated, err := h.store.ReviewTransfer(r.Context(), id, reviewer, approve, req.Note)
+	if err != nil {
+		return err
+	}
+	if approve && h.orch != nil {
+		o := h.orch
+		o.Notify()
+	}
+	return httpx.WriteJSON(w, http.StatusOK, toTransferResponse(updated))
 }
 
 func (h *Handler) getTransfer(w http.ResponseWriter, r *http.Request) error {
