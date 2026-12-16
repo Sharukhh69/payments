@@ -211,17 +211,17 @@ type fakeJSMsg struct {
 func (m *fakeJSMsg) Metadata() (*jetstream.MsgMetadata, error) {
 	return &jetstream.MsgMetadata{NumDelivered: m.numDelivered}, nil
 }
-func (m *fakeJSMsg) Data() []byte                        { return m.data }
-func (m *fakeJSMsg) Headers() nats.Header                { return nil }
-func (m *fakeJSMsg) Subject() string                     { return m.subject }
-func (m *fakeJSMsg) Reply() string                       { return "" }
-func (m *fakeJSMsg) Ack() error                          { m.acked = true; return nil }
-func (m *fakeJSMsg) DoubleAck(_ context.Context) error   { m.acked = true; return nil }
-func (m *fakeJSMsg) Nak() error                          { m.nacked = true; return nil }
-func (m *fakeJSMsg) NakWithDelay(d time.Duration) error  { m.nacked = true; m.nakDelay = d; return nil }
-func (m *fakeJSMsg) InProgress() error                   { return nil }
-func (m *fakeJSMsg) Term() error                         { m.termed = true; return nil }
-func (m *fakeJSMsg) TermWithReason(_ string) error       { m.termed = true; return nil }
+func (m *fakeJSMsg) Data() []byte                       { return m.data }
+func (m *fakeJSMsg) Headers() nats.Header               { return nil }
+func (m *fakeJSMsg) Subject() string                    { return m.subject }
+func (m *fakeJSMsg) Reply() string                      { return "" }
+func (m *fakeJSMsg) Ack() error                         { m.acked = true; return nil }
+func (m *fakeJSMsg) DoubleAck(_ context.Context) error  { m.acked = true; return nil }
+func (m *fakeJSMsg) Nak() error                         { m.nacked = true; return nil }
+func (m *fakeJSMsg) NakWithDelay(d time.Duration) error { m.nacked = true; m.nakDelay = d; return nil }
+func (m *fakeJSMsg) InProgress() error                  { return nil }
+func (m *fakeJSMsg) Term() error                        { m.termed = true; return nil }
+func (m *fakeJSMsg) TermWithReason(_ string) error      { m.termed = true; return nil }
 
 // --- Tests ---
 

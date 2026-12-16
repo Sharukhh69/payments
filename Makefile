@@ -1,4 +1,6 @@
 SERVICE ?= wallet
+SERVICES := auth eventlog gateway notification transfer wallet
+IMAGE_PREFIX ?= payment
 MIGRATIONS_DIR ?= db/$(SERVICE)/migrations
 DB_URL ?= postgres://payments:payments@localhost:5432/$(SERVICE)?sslmode=disable
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
@@ -6,7 +8,7 @@ BASE_URL ?= http://localhost:8080
 K6_VUS ?= 20
 K6_DURATION ?= 30s
 
-.PHONY: migrate-up migrate-down migrate-version migrate-new sqlc buf-lint buf-breaking generate keys test test-unit test-integration test-race loadtest build run-wallet run-auth run-gateway run-eventlog run-notification
+.PHONY: migrate-up migrate-down migrate-version migrate-new sqlc buf-lint buf-breaking generate keys test test-unit test-integration test-race loadtest build lint ci-check docker-build docker-build-service run-wallet run-auth run-gateway run-eventlog run-notification
 
 migrate-up:
 	migrate -path $(MIGRATIONS_DIR) -database "$(DB_URL)" up
@@ -55,6 +57,35 @@ loadtest:
 
 build:
 	go build -ldflags "-X main.version=$(VERSION)" -o bin/$(SERVICE) ./cmd/$(SERVICE)
+
+lint:
+	@unformatted="$$(gofmt -l .)"; \
+	if [ -n "$$unformatted" ]; then \
+		echo "Unformatted files:"; \
+		echo "$$unformatted"; \
+		exit 1; \
+	fi
+	go vet ./...
+
+ci-check: lint
+	go test -race -short -count=1 ./...
+
+docker-build-service:
+	DOCKER_BUILDKIT=1 docker build \
+		--build-arg SERVICE=$(SERVICE) \
+		--build-arg VERSION=$(VERSION) \
+		-t $(IMAGE_PREFIX)/$(SERVICE):$(VERSION) \
+		.
+
+docker-build:
+	@for svc in $(SERVICES); do \
+		echo "Building $(IMAGE_PREFIX)/$$svc:$(VERSION)..."; \
+		DOCKER_BUILDKIT=1 docker build \
+			--build-arg SERVICE=$$svc \
+			--build-arg VERSION=$(VERSION) \
+			-t $(IMAGE_PREFIX)/$$svc:$(VERSION) \
+			. || exit 1; \
+	done
 
 run-wallet:
 	WALLET_DATABASE_URL="$(DB_URL)" WALLET_JWT_PUBLIC_KEY_FILE="secrets/jwt_public.pem" go run -ldflags "-X main.version=$(VERSION)" ./cmd/wallet

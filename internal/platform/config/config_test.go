@@ -20,12 +20,12 @@ func TestEnvDefaultsAndTrimming(t *testing.T) {
 	t.Parallel()
 
 	env := config.New(mapLookup(map[string]string{
-		"STR_SET":     "  hello  ",
-		"STR_EMPTY":   "   ",
-		"INT_SET":     " 42 ",
-		"DUR_SET":     " 5s ",
-		"ONE_OF_SET":  " production ",
-		"PARSED_URL":  " https://example.com/path ",
+		"STR_SET":    "  hello  ",
+		"STR_EMPTY":  "   ",
+		"INT_SET":    " 42 ",
+		"DUR_SET":    " 5s ",
+		"ONE_OF_SET": " production ",
+		"PARSED_URL": " https://example.com/path ",
 	}))
 
 	if got := env.String("STR_SET", "def"); got != "hello" {

@@ -31,16 +31,16 @@ const (
 
 // Options configures the API Gateway HTTP handler.
 type Options struct {
-	Logger       *slog.Logger
-	Verifier     *authn.Verifier
-	AuthURL      *url.URL
-	TransferURL  *url.URL
-	Wallet       *walletclient.Client
-	IPLimiter    *Limiter
-	UserLimiter  *Limiter
-	CORSOrigins  []string
-	ReadyCheck   func(ctx context.Context) error
-	Metrics      *metrics.Registry
+	Logger      *slog.Logger
+	Verifier    *authn.Verifier
+	AuthURL     *url.URL
+	TransferURL *url.URL
+	Wallet      *walletclient.Client
+	IPLimiter   *Limiter
+	UserLimiter *Limiter
+	CORSOrigins []string
+	ReadyCheck  func(ctx context.Context) error
+	Metrics     *metrics.Registry
 }
 
 // New builds the complete API Gateway http.Handler.
