@@ -17,6 +17,7 @@ import (
 	"github.com/sharukhh69/payment/internal/platform/events"
 	"github.com/sharukhh69/payment/internal/platform/httpx"
 	"github.com/sharukhh69/payment/internal/platform/postgres"
+	"github.com/sharukhh69/payment/internal/risk"
 	"github.com/sharukhh69/payment/internal/transfer/transferdb"
 	"github.com/sharukhh69/payment/internal/transfer/transferevents"
 )
@@ -242,6 +243,123 @@ func (s *Store) Retry(ctx context.Context, id uuid.UUID, version int32, nextAtte
 			return transferdb.Transfer{}, ErrVersionConflict
 		}
 		return transferdb.Transfer{}, fmt.Errorf("retry transfer: %w", err)
+	}
+	return updated, nil
+}
+
+// SaveRiskAssessment persists the immutable pre-transfer risk evaluation audit row.
+func (s *Store) SaveRiskAssessment(ctx context.Context, transferID uuid.UUID, res risk.Result) error {
+	reasonsJSON, err := json.Marshal(res.Reasons)
+	if err != nil {
+		return fmt.Errorf("marshal risk reasons: %w", err)
+	}
+	if _, err := s.q.InsertRiskAssessment(ctx, transferdb.InsertRiskAssessmentParams{
+		TransferID:  transferID,
+		Decision:    string(res.Decision),
+		Score:       int32(res.Score),
+		Reasons:     reasonsJSON,
+		EvaluatedAt: res.EvaluatedAt,
+	}); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("insert risk assessment: %w", err)
+	}
+	return nil
+}
+
+// GetRiskAssessment fetches the risk assessment audit record for transferID.
+func (s *Store) GetRiskAssessment(ctx context.Context, transferID uuid.UUID) (transferdb.TransferRiskAssessment, error) {
+	row, err := s.q.GetRiskAssessmentByTransferID(ctx, transferID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return transferdb.TransferRiskAssessment{}, ErrTransferNotFound
+		}
+		return transferdb.TransferRiskAssessment{}, fmt.Errorf("get risk assessment: %w", err)
+	}
+	return row, nil
+}
+
+// ReviewTransfer atomically approves or rejects a transfer in pending_review state,
+// recording the operator decision in transfer_risk_assessments.
+func (s *Store) ReviewTransfer(ctx context.Context, transferID, reviewerID uuid.UUID, approve bool, note string) (transferdb.Transfer, error) {
+	var updated transferdb.Transfer
+	err := postgres.Retry(ctx, func() error {
+		tx, err := s.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+		if err != nil {
+			return fmt.Errorf("begin review tx: %w", err)
+		}
+		defer tx.Rollback(ctx)
+
+		qtx := s.q.WithTx(tx)
+		cur, err := qtx.GetTransferByID(ctx, transferID)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrTransferNotFound
+			}
+			return fmt.Errorf("get transfer for review: %w", err)
+		}
+		if State(cur.State) != StatePendingReview {
+			return fmt.Errorf("%w: transfer is in state %s", ErrInvalidTransition, cur.State)
+		}
+
+		toState := StatePending
+		action := "approved"
+		var reasonText pgtype.Text
+		if !approve {
+			toState = StateDeclined
+			action = "rejected"
+			msg := "rejected during manual risk review"
+			if note != "" {
+				msg = msg + ": " + note
+			}
+			reasonText = pgtype.Text{String: msg, Valid: true}
+		}
+
+		updated, err = qtx.AdvanceTransfer(ctx, transferdb.AdvanceTransferParams{
+			ID:            cur.ID,
+			State:         string(StatePendingReview),
+			Version:       cur.Version,
+			State_2:       string(toState),
+			FailureReason: reasonText,
+			NextAttemptAt: time.Now().UTC(),
+		})
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return ErrVersionConflict
+			}
+			return fmt.Errorf("advance reviewed transfer: %w", err)
+		}
+
+		if err := qtx.InsertStep(ctx, transferdb.InsertStepParams{
+			TransferID: cur.ID,
+			FromState:  string(StatePendingReview),
+			ToState:    string(toState),
+			Reason:     reasonText,
+		}); err != nil {
+			return fmt.Errorf("insert review step: %w", err)
+		}
+
+		var noteText pgtype.Text
+		if note != "" {
+			noteText = pgtype.Text{String: note, Valid: true}
+		}
+		if _, err := qtx.RecordRiskReview(ctx, transferdb.RecordRiskReviewParams{
+			TransferID:   cur.ID,
+			ReviewedBy:   &reviewerID,
+			ReviewAction: pgtype.Text{String: action, Valid: true},
+			ReviewNote:   noteText,
+		}); err != nil {
+			return fmt.Errorf("record risk review: %w", err)
+		}
+
+		if IsTerminal(toState) {
+			if err := enqueueTransferEvent(ctx, qtx, updated, toState); err != nil {
+				return err
+			}
+		}
+
+		return tx.Commit(ctx)
+	})
+	if err != nil {
+		return transferdb.Transfer{}, err
 	}
 	return updated, nil
 }
