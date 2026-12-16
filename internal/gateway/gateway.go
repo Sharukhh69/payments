@@ -16,6 +16,8 @@ import (
 	"google.golang.org/grpc/metadata"
 
 	walletv1 "github.com/sharukhh69/payment/gen/wallet/v1"
+	"github.com/sharukhh69/payment/internal/fx"
+	"github.com/sharukhh69/payment/internal/platform/apperr"
 	"github.com/sharukhh69/payment/internal/platform/authn"
 	"github.com/sharukhh69/payment/internal/platform/httpx"
 	"github.com/sharukhh69/payment/internal/platform/metrics"
@@ -41,6 +43,7 @@ type Options struct {
 	CORSOrigins []string
 	ReadyCheck  func(ctx context.Context) error
 	Metrics     *metrics.Registry
+	FX          fx.Provider
 }
 
 // New builds the complete API Gateway http.Handler.
@@ -87,7 +90,11 @@ func New(opts Options) http.Handler {
 		)
 	}
 
-	g := &gatewayHandlers{wallet: opts.Wallet}
+	fxProvider := opts.FX
+	if fxProvider == nil {
+		fxProvider = fx.NewStaticProvider()
+	}
+	g := &gatewayHandlers{wallet: opts.Wallet, fx: fxProvider}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -123,6 +130,8 @@ func New(opts Options) http.Handler {
 	mux.Handle("GET /v1/wallets/{id}/balance", walletChain(g.getBalance))
 	mux.Handle("POST /v1/wallets/{id}/deposits", walletChain(g.deposit))
 	mux.Handle("POST /v1/transfers", walletChain(g.transfer))
+	mux.Handle("GET /v1/fx/rates", walletChain(g.listFXRates))
+	mux.Handle("POST /v1/fx/quote", walletChain(g.quoteFX))
 
 	mux.HandleFunc("/", httpx.NotFound)
 
@@ -143,6 +152,7 @@ func New(opts Options) http.Handler {
 
 type gatewayHandlers struct {
 	wallet *walletclient.Client
+	fx     fx.Provider
 }
 
 func walletContext(r *http.Request) (context.Context, context.CancelFunc) {
@@ -322,5 +332,85 @@ func (g *gatewayHandlers) transfer(w http.ResponseWriter, r *http.Request) error
 		"amount":         resp.GetAmount().GetAmountMinor(),
 		"currency":       resp.GetAmount().GetCurrency(),
 		"created_at":     resp.GetCreateTime().AsTime(),
+	})
+}
+
+func (g *gatewayHandlers) listFXRates(w http.ResponseWriter, r *http.Request) error {
+	from := r.URL.Query().Get("from")
+	to := r.URL.Query().Get("to")
+	if from != "" || to != "" {
+		quote, err := g.fx.Quote(r.Context(), from, to)
+		if err != nil {
+			var ve apperr.ValidationError
+			ve.Add("currency", err.Error())
+			return ve.Err()
+		}
+		return httpx.WriteJSON(w, http.StatusOK, map[string]any{
+			"from_currency": quote.FromCurrency,
+			"to_currency":   quote.ToCurrency,
+			"fx_rate":       quote.FormatRate(),
+			"rate_micros":   quote.RateMicros,
+			"source":        quote.Source,
+			"quoted_at":     quote.QuotedAt,
+		})
+	}
+
+	type lister interface {
+		ListQuotes(ctx context.Context) []fx.Quote
+	}
+	var quotes []fx.Quote
+	if l, ok := g.fx.(lister); ok {
+		quotes = l.ListQuotes(r.Context())
+	}
+	return httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"currencies": fx.AllCurrencies(),
+		"rates":      quotes,
+	})
+}
+
+func (g *gatewayHandlers) quoteFX(w http.ResponseWriter, r *http.Request) error {
+	var req struct {
+		FromCurrency string `json:"from_currency"`
+		ToCurrency   string `json:"to_currency"`
+		Amount       int64  `json:"amount"`
+	}
+	if err := decodeSmallJSON(w, r, &req); err != nil {
+		return err
+	}
+
+	var ve apperr.ValidationError
+	if !fx.IsSupported(req.FromCurrency) {
+		ve.Add("from_currency", fmt.Sprintf("unsupported currency %q", req.FromCurrency))
+	}
+	if !fx.IsSupported(req.ToCurrency) {
+		ve.Add("to_currency", fmt.Sprintf("unsupported currency %q", req.ToCurrency))
+	}
+	if req.Amount <= 0 {
+		ve.Add("amount", "must be positive")
+	}
+	if err := ve.Err(); err != nil {
+		return err
+	}
+
+	quote, err := g.fx.Quote(r.Context(), req.FromCurrency, req.ToCurrency)
+	if err != nil {
+		ve.Add("currency", err.Error())
+		return ve.Err()
+	}
+	targetAmount, err := quote.Convert(req.Amount)
+	if err != nil {
+		ve.Add("amount", err.Error())
+		return ve.Err()
+	}
+
+	return httpx.WriteJSON(w, http.StatusOK, map[string]any{
+		"source_amount":   req.Amount,
+		"source_currency": quote.FromCurrency,
+		"target_amount":   targetAmount,
+		"target_currency": quote.ToCurrency,
+		"fx_rate":         quote.FormatRate(),
+		"rate_micros":     quote.RateMicros,
+		"source":          quote.Source,
+		"quoted_at":       quote.QuotedAt,
 	})
 }

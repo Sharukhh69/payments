@@ -1,0 +1,6 @@
+BEGIN;
+
+ALTER TABLE transfers
+    DROP COLUMN IF EXISTS quoted_at;
+
+COMMIT;

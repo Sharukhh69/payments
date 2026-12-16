@@ -1,0 +1,6 @@
+BEGIN;
+
+ALTER TABLE transfers
+    ADD COLUMN quoted_at TIMESTAMPTZ;
+
+COMMIT;

@@ -21,7 +21,7 @@ SET state = $4,
     version = version + 1,
     updated_at = now()
 WHERE id = $1 AND state = $2 AND version = $3
-RETURNING id, user_id, idempotency_key, from_wallet_id, to_wallet_id, amount, currency, state, failure_reason, attempts, next_attempt_at, version, created_at, updated_at, target_amount, target_currency, fx_rate, fx_rate_micros
+RETURNING id, user_id, idempotency_key, from_wallet_id, to_wallet_id, amount, currency, state, failure_reason, attempts, next_attempt_at, version, created_at, updated_at, target_amount, target_currency, fx_rate, fx_rate_micros, quoted_at
 `
 
 type AdvanceTransferParams struct {
@@ -62,6 +62,7 @@ func (q *Queries) AdvanceTransfer(ctx context.Context, arg AdvanceTransferParams
 		&i.TargetCurrency,
 		&i.FxRate,
 		&i.FxRateMicros,
+		&i.QuotedAt,
 	)
 	return i, err
 }
@@ -80,7 +81,7 @@ WHERE id IN (
     LIMIT $2
     FOR UPDATE SKIP LOCKED
 )
-RETURNING id, user_id, idempotency_key, from_wallet_id, to_wallet_id, amount, currency, state, failure_reason, attempts, next_attempt_at, version, created_at, updated_at, target_amount, target_currency, fx_rate, fx_rate_micros
+RETURNING id, user_id, idempotency_key, from_wallet_id, to_wallet_id, amount, currency, state, failure_reason, attempts, next_attempt_at, version, created_at, updated_at, target_amount, target_currency, fx_rate, fx_rate_micros, quoted_at
 `
 
 type ClaimTransfersParams struct {
@@ -116,6 +117,7 @@ func (q *Queries) ClaimTransfers(ctx context.Context, arg ClaimTransfersParams) 
 			&i.TargetCurrency,
 			&i.FxRate,
 			&i.FxRateMicros,
+			&i.QuotedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -130,11 +132,11 @@ func (q *Queries) ClaimTransfers(ctx context.Context, arg ClaimTransfersParams) 
 const createTransfer = `-- name: CreateTransfer :one
 INSERT INTO transfers (
     user_id, idempotency_key, from_wallet_id, to_wallet_id,
-    amount, currency, target_amount, target_currency, fx_rate, fx_rate_micros, state
+    amount, currency, target_amount, target_currency, fx_rate, fx_rate_micros, quoted_at, state
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'pending')
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'pending')
 ON CONFLICT (user_id, idempotency_key) DO NOTHING
-RETURNING id, user_id, idempotency_key, from_wallet_id, to_wallet_id, amount, currency, state, failure_reason, attempts, next_attempt_at, version, created_at, updated_at, target_amount, target_currency, fx_rate, fx_rate_micros
+RETURNING id, user_id, idempotency_key, from_wallet_id, to_wallet_id, amount, currency, state, failure_reason, attempts, next_attempt_at, version, created_at, updated_at, target_amount, target_currency, fx_rate, fx_rate_micros, quoted_at
 `
 
 type CreateTransferParams struct {
@@ -148,6 +150,7 @@ type CreateTransferParams struct {
 	TargetCurrency pgtype.Text `json:"target_currency"`
 	FxRate         pgtype.Text `json:"fx_rate"`
 	FxRateMicros   pgtype.Int8 `json:"fx_rate_micros"`
+	QuotedAt       *time.Time  `json:"quoted_at"`
 }
 
 func (q *Queries) CreateTransfer(ctx context.Context, arg CreateTransferParams) (Transfer, error) {
@@ -162,6 +165,7 @@ func (q *Queries) CreateTransfer(ctx context.Context, arg CreateTransferParams) 
 		arg.TargetCurrency,
 		arg.FxRate,
 		arg.FxRateMicros,
+		arg.QuotedAt,
 	)
 	var i Transfer
 	err := row.Scan(
@@ -183,12 +187,13 @@ func (q *Queries) CreateTransfer(ctx context.Context, arg CreateTransferParams) 
 		&i.TargetCurrency,
 		&i.FxRate,
 		&i.FxRateMicros,
+		&i.QuotedAt,
 	)
 	return i, err
 }
 
 const getTransferByID = `-- name: GetTransferByID :one
-SELECT id, user_id, idempotency_key, from_wallet_id, to_wallet_id, amount, currency, state, failure_reason, attempts, next_attempt_at, version, created_at, updated_at, target_amount, target_currency, fx_rate, fx_rate_micros
+SELECT id, user_id, idempotency_key, from_wallet_id, to_wallet_id, amount, currency, state, failure_reason, attempts, next_attempt_at, version, created_at, updated_at, target_amount, target_currency, fx_rate, fx_rate_micros, quoted_at
 FROM transfers
 WHERE id = $1
 `
@@ -215,12 +220,13 @@ func (q *Queries) GetTransferByID(ctx context.Context, id uuid.UUID) (Transfer, 
 		&i.TargetCurrency,
 		&i.FxRate,
 		&i.FxRateMicros,
+		&i.QuotedAt,
 	)
 	return i, err
 }
 
 const getTransferByKey = `-- name: GetTransferByKey :one
-SELECT id, user_id, idempotency_key, from_wallet_id, to_wallet_id, amount, currency, state, failure_reason, attempts, next_attempt_at, version, created_at, updated_at, target_amount, target_currency, fx_rate, fx_rate_micros
+SELECT id, user_id, idempotency_key, from_wallet_id, to_wallet_id, amount, currency, state, failure_reason, attempts, next_attempt_at, version, created_at, updated_at, target_amount, target_currency, fx_rate, fx_rate_micros, quoted_at
 FROM transfers
 WHERE user_id = $1 AND idempotency_key = $2
 `
@@ -252,6 +258,7 @@ func (q *Queries) GetTransferByKey(ctx context.Context, arg GetTransferByKeyPara
 		&i.TargetCurrency,
 		&i.FxRate,
 		&i.FxRateMicros,
+		&i.QuotedAt,
 	)
 	return i, err
 }
@@ -284,7 +291,7 @@ SET next_attempt_at = $3,
     version = version + 1,
     updated_at = now()
 WHERE id = $1 AND version = $2
-RETURNING id, user_id, idempotency_key, from_wallet_id, to_wallet_id, amount, currency, state, failure_reason, attempts, next_attempt_at, version, created_at, updated_at, target_amount, target_currency, fx_rate, fx_rate_micros
+RETURNING id, user_id, idempotency_key, from_wallet_id, to_wallet_id, amount, currency, state, failure_reason, attempts, next_attempt_at, version, created_at, updated_at, target_amount, target_currency, fx_rate, fx_rate_micros, quoted_at
 `
 
 type RetryTransferParams struct {
@@ -315,6 +322,7 @@ func (q *Queries) RetryTransfer(ctx context.Context, arg RetryTransferParams) (T
 		&i.TargetCurrency,
 		&i.FxRate,
 		&i.FxRateMicros,
+		&i.QuotedAt,
 	)
 	return i, err
 }
