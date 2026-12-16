@@ -2,8 +2,11 @@ SERVICE ?= wallet
 MIGRATIONS_DIR ?= db/$(SERVICE)/migrations
 DB_URL ?= postgres://payments:payments@localhost:5432/$(SERVICE)?sslmode=disable
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+BASE_URL ?= http://localhost:8080
+K6_VUS ?= 20
+K6_DURATION ?= 30s
 
-.PHONY: migrate-up migrate-down migrate-version migrate-new sqlc buf-lint buf-breaking generate keys test test-race build run-wallet run-auth run-gateway run-eventlog run-notification
+.PHONY: migrate-up migrate-down migrate-version migrate-new sqlc buf-lint buf-breaking generate keys test test-unit test-integration test-race loadtest build run-wallet run-auth run-gateway run-eventlog run-notification
 
 migrate-up:
 	migrate -path $(MIGRATIONS_DIR) -database "$(DB_URL)" up
@@ -38,8 +41,17 @@ keys:
 test:
 	go test -v ./...
 
+test-unit:
+	go test -short -v ./...
+
+test-integration:
+	go test -v -count=1 ./internal/integration/...
+
 test-race:
 	go test -race -count=1 -v ./...
+
+loadtest:
+	k6 run -e BASE_URL=$(BASE_URL) -e VUS=$(K6_VUS) -e DURATION=$(K6_DURATION) loadtest/payments.js
 
 build:
 	go build -ldflags "-X main.version=$(VERSION)" -o bin/$(SERVICE) ./cmd/$(SERVICE)
