@@ -11,10 +11,10 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
 
 	"github.com/sharukhh69/payment/internal/auth/authclient"
 	"github.com/sharukhh69/payment/internal/notification"
+	"github.com/sharukhh69/payment/internal/platform/grpcx"
 	"github.com/sharukhh69/payment/internal/platform/httpx"
 	"github.com/sharukhh69/payment/internal/platform/logging"
 	"github.com/sharukhh69/payment/internal/platform/metrics"
@@ -94,9 +94,20 @@ func main() {
 
 	reg := metrics.NewRegistry("notification")
 
+	clientTLSOpt, err := grpcx.ClientTLSOption(grpcx.TLSOptions{
+		Enabled:  cfg.GRPCTLS.Enabled,
+		CertFile: cfg.GRPCTLS.CertFile,
+		KeyFile:  cfg.GRPCTLS.KeyFile,
+		CAFile:   cfg.GRPCTLS.CAFile,
+	})
+	if err != nil {
+		logger.Error("failed to configure grpc mTLS", "err", err)
+		os.Exit(1)
+	}
+
 	authClient, err := authclient.New(
 		cfg.AuthAddr,
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		clientTLSOpt,
 		grpc.WithChainUnaryInterceptor(reg.UnaryClientInterceptor()),
 	)
 	if err != nil {
@@ -106,7 +117,7 @@ func main() {
 
 	walletClient, err := walletclient.New(
 		cfg.WalletAddr,
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		clientTLSOpt,
 		grpc.WithChainUnaryInterceptor(reg.UnaryClientInterceptor()),
 	)
 	if err != nil {

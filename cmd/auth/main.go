@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/reflection"
@@ -138,7 +139,18 @@ func main() {
 		os.Exit(1)
 	}
 
-	grpcSrv := grpcx.NewServer(logger, reg.UnaryServerInterceptor())
+	tlsOpt, err := grpcx.ServerTLSOption(grpcx.TLSOptions{
+		Enabled:  cfg.GRPCTLS.Enabled,
+		CertFile: cfg.GRPCTLS.CertFile,
+		KeyFile:  cfg.GRPCTLS.KeyFile,
+		CAFile:   cfg.GRPCTLS.CAFile,
+	})
+	if err != nil {
+		logger.Error("failed to configure grpc mTLS", "err", err)
+		os.Exit(1)
+	}
+
+	grpcSrv := grpcx.NewServerWithOptions(logger, []grpc.ServerOption{tlsOpt}, reg.UnaryServerInterceptor())
 	authv1.RegisterAuthServiceServer(grpcSrv, auth.NewGRPCServer(svc))
 
 	healthSrv := health.NewServer()
