@@ -20,6 +20,13 @@ const requestIDMetadataKey = "x-request-id"
 // NewServer constructs a *grpc.Server with standard unary interceptors chained in
 // order: RequestID, Log, Recover, Errors, followed by any extraUnary interceptors.
 func NewServer(logger *slog.Logger, extraUnary ...grpc.UnaryServerInterceptor) *grpc.Server {
+	return NewServerWithOptions(logger, nil, extraUnary...)
+}
+
+// NewServerWithOptions constructs a *grpc.Server with optional extra
+// grpc.ServerOption values (such as mTLS credentials) and standard unary
+// interceptors.
+func NewServerWithOptions(logger *slog.Logger, serverOpts []grpc.ServerOption, extraUnary ...grpc.UnaryServerInterceptor) *grpc.Server {
 	chain := make([]grpc.UnaryServerInterceptor, 0, 4+len(extraUnary))
 	chain = append(chain,
 		requestIDInterceptor(),
@@ -28,10 +35,18 @@ func NewServer(logger *slog.Logger, extraUnary ...grpc.UnaryServerInterceptor) *
 		errorsInterceptor(logger),
 	)
 	chain = append(chain, extraUnary...)
-	return grpc.NewServer(
+
+	opts := make([]grpc.ServerOption, 0, 2+len(serverOpts))
+	for _, o := range serverOpts {
+		if o != nil {
+			opts = append(opts, o)
+		}
+	}
+	opts = append(opts,
 		grpc.StatsHandler(otelgrpc.NewServerHandler()),
 		grpc.ChainUnaryInterceptor(chain...),
 	)
+	return grpc.NewServer(opts...)
 }
 
 func requestIDInterceptor() grpc.UnaryServerInterceptor {

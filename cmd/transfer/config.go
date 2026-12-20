@@ -22,6 +22,7 @@ type transferConfig struct {
 	NATSReplicas     int
 	RedisURL         string
 	JWTPublicKeyFile string
+	GRPCTLS          config.GRPCTLSConfig
 	Telemetry        config.TelemetryConfig
 }
 
@@ -62,6 +63,7 @@ func loadConfig() (transferConfig, error) {
 		NATSReplicas:     natsReplicas,
 		RedisURL:         env.String("TRANSFER_REDIS_URL", ""),
 		JWTPublicKeyFile: env.Required("TRANSFER_JWT_PUBLIC_KEY_FILE"),
+		GRPCTLS:          env.GRPCTLS(),
 		Telemetry:        env.Telemetry(),
 	}
 
