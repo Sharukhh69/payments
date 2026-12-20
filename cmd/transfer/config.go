@@ -23,6 +23,7 @@ type transferConfig struct {
 	RedisURL         string
 	JWTPublicKeyFile string
 	GRPCTLS          config.GRPCTLSConfig
+	Pprof            config.PprofConfig
 	Telemetry        config.TelemetryConfig
 }
 
@@ -64,6 +65,7 @@ func loadConfig() (transferConfig, error) {
 		RedisURL:         env.String("TRANSFER_REDIS_URL", ""),
 		JWTPublicKeyFile: env.Required("TRANSFER_JWT_PUBLIC_KEY_FILE"),
 		GRPCTLS:          env.GRPCTLS(),
+		Pprof:            env.Pprof(),
 		Telemetry:        env.Telemetry(),
 	}
 

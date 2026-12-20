@@ -8,9 +8,19 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
 )
 
-const maxJSONBodyBytes = 1 << 20 // 1 MB
+const (
+	maxJSONBodyBytes = 1 << 20 // 1 MB
+	maxPooledBufCap  = 64 << 10
+)
+
+var jsonBufPool = sync.Pool{
+	New: func() any {
+		return bytes.NewBuffer(make([]byte, 0, 512))
+	},
+}
 
 type decodeError struct {
 	msg string
@@ -22,8 +32,15 @@ func (e *decodeError) Error() string {
 
 // WriteJSON encodes v as JSON and writes it with the given HTTP status code.
 func WriteJSON(w http.ResponseWriter, status int, v any) error {
-	var buf bytes.Buffer
-	if err := json.NewEncoder(&buf).Encode(v); err != nil {
+	buf := jsonBufPool.Get().(*bytes.Buffer)
+	buf.Reset()
+	defer func() {
+		if buf.Cap() <= maxPooledBufCap {
+			jsonBufPool.Put(buf)
+		}
+	}()
+
+	if err := json.NewEncoder(buf).Encode(v); err != nil {
 		return fmt.Errorf("encode json: %w", err)
 	}
 	w.Header().Set("Content-Type", "application/json")

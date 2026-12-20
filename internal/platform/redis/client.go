@@ -30,6 +30,10 @@ func NewClient(ctx context.Context, redisURL string, logger *slog.Logger) (*redi
 	opts.DialTimeout = 500 * time.Millisecond
 	opts.ReadTimeout = 200 * time.Millisecond
 	opts.WriteTimeout = 200 * time.Millisecond
+	opts.PoolTimeout = 300 * time.Millisecond
+	opts.PoolSize = 32
+	opts.MinIdleConns = 4
+	opts.ConnMaxIdleTime = 5 * time.Minute
 	opts.MaxRetries = 0
 
 	if logger != nil {

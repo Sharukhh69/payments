@@ -32,6 +32,15 @@ const (
 // Option configures a Relay.
 type Option func(*Relay)
 
+// WithBatchSize overrides the maximum outbox rows claimed per batch (default 100).
+func WithBatchSize(n int) Option {
+	return func(r *Relay) {
+		if n > 0 {
+			r.batchSize = n
+		}
+	}
+}
+
 // WithTable overrides the outbox table name (primarily for isolated tests).
 func WithTable(table string) Option {
 	return func(r *Relay) {
@@ -78,20 +87,22 @@ func WithMetrics(reg *metrics.Registry, service string) Option {
 // Relay publishes unpublished outbox rows to NATS JetStream in order, woken by
 // Postgres LISTEN/NOTIFY with exponential-backoff fallback polling.
 type Relay struct {
-	pool    *pgxpool.Pool
-	js      jetstream.JetStream
-	logger  *slog.Logger
-	table   string
-	metrics *relayMetrics
+	pool      *pgxpool.Pool
+	js        jetstream.JetStream
+	logger    *slog.Logger
+	table     string
+	batchSize int
+	metrics   *relayMetrics
 }
 
 // NewRelay creates a Relay backed by pool and js.
 func NewRelay(pool *pgxpool.Pool, js jetstream.JetStream, logger *slog.Logger, opts ...Option) *Relay {
 	r := &Relay{
-		pool:   pool,
-		js:     js,
-		logger: logger,
-		table:  "outbox",
+		pool:      pool,
+		js:        js,
+		logger:    logger,
+		table:     "outbox",
+		batchSize: defaultBatchSize,
 	}
 	for _, opt := range opts {
 		opt(r)
@@ -123,14 +134,14 @@ func (r *Relay) PublishBatch(ctx context.Context) (int, error) {
 		ORDER BY seq
 		LIMIT %d
 		FOR UPDATE SKIP LOCKED
-	`, r.table, defaultBatchSize)
+	`, r.table, r.batchSize)
 
 	rows, err := tx.Query(ctx, query)
 	if err != nil {
 		return 0, fmt.Errorf("select outbox rows: %w", err)
 	}
 
-	var claimed []outboxRow
+	claimed := make([]outboxRow, 0, r.batchSize)
 	for rows.Next() {
 		var row outboxRow
 		if err := rows.Scan(&row.seq, &row.id, &row.subject, &row.payload); err != nil {
@@ -160,7 +171,7 @@ func (r *Relay) PublishBatch(ctx context.Context) (int, error) {
 		}
 	}
 
-	var publishedSeqs []int64
+	publishedSeqs := make([]int64, 0, len(claimed))
 	for _, row := range claimed {
 		if err := r.publishRow(ctx, row); err != nil {
 			if r.metrics != nil {

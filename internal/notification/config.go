@@ -29,6 +29,7 @@ type Config struct {
 	RetryBaseDelay  time.Duration
 	RetryMaxDelay   time.Duration
 	GRPCTLS         config.GRPCTLSConfig
+	Pprof           config.PprofConfig
 	Telemetry       config.TelemetryConfig
 }
 
@@ -102,6 +103,7 @@ func LoadConfig(lookup func(string) (string, bool)) (Config, error) {
 		RetryBaseDelay:  retryBase,
 		RetryMaxDelay:   retryMax,
 		GRPCTLS:         env.GRPCTLS(),
+		Pprof:           env.Pprof(),
 		Telemetry:       env.Telemetry(),
 	}
 

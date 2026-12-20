@@ -6,26 +6,45 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/sharukhh69/payment/internal/platform/config"
 )
 
-// NewPool creates a configured pgxpool.Pool and verifies connectivity with an
-// immediate Ping. If Ping fails, the pool is closed before returning the error.
+// NewPool creates a configured pgxpool.Pool with default lifetime/idle settings
+// and verifies connectivity with an immediate Ping.
 func NewPool(ctx context.Context, dsn string, maxConns int32) (*pgxpool.Pool, error) {
+	if maxConns <= 0 {
+		maxConns = 10
+	}
+	return NewPoolWithConfig(ctx, dsn, config.DBPoolConfig{
+		MinConns:              min(2, maxConns),
+		MaxConns:              maxConns,
+		MaxConnLifetime:       time.Hour,
+		MaxConnLifetimeJitter: 5 * time.Minute,
+		MaxConnIdleTime:       15 * time.Minute,
+		HealthCheckPeriod:     30 * time.Second,
+		ConnectTimeout:        5 * time.Second,
+	})
+}
+
+// NewPoolWithConfig creates a pgxpool.Pool using explicit PoolConfig bounds.
+// If Ping fails, the pool is closed before returning the error.
+func NewPoolWithConfig(ctx context.Context, dsn string, poolCfg config.DBPoolConfig) (*pgxpool.Pool, error) {
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("parse postgres dsn: %w", err)
 	}
 
-	if maxConns <= 0 {
-		maxConns = 10
+	if poolCfg.MaxConns <= 0 {
+		poolCfg.MaxConns = 10
 	}
-	cfg.MinConns = min(2, maxConns)
-	cfg.MaxConns = maxConns
-	cfg.MaxConnLifetime = time.Hour
-	cfg.MaxConnLifetimeJitter = 5 * time.Minute
-	cfg.MaxConnIdleTime = 15 * time.Minute
-	cfg.HealthCheckPeriod = 30 * time.Second
-	cfg.ConnConfig.ConnectTimeout = 5 * time.Second
+	cfg.MinConns = poolCfg.MinConns
+	cfg.MaxConns = poolCfg.MaxConns
+	cfg.MaxConnLifetime = poolCfg.MaxConnLifetime
+	cfg.MaxConnLifetimeJitter = poolCfg.MaxConnLifetimeJitter
+	cfg.MaxConnIdleTime = poolCfg.MaxConnIdleTime
+	cfg.HealthCheckPeriod = poolCfg.HealthCheckPeriod
+	cfg.ConnConfig.ConnectTimeout = poolCfg.ConnectTimeout
 	cfg.ConnConfig.Tracer = &queryTracer{}
 
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)

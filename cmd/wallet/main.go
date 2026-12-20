@@ -27,6 +27,7 @@ import (
 	"github.com/sharukhh69/payment/internal/platform/natsx"
 	"github.com/sharukhh69/payment/internal/platform/outbox"
 	"github.com/sharukhh69/payment/internal/platform/postgres"
+	"github.com/sharukhh69/payment/internal/platform/pprof"
 	platformredis "github.com/sharukhh69/payment/internal/platform/redis"
 	"github.com/sharukhh69/payment/internal/platform/telemetry"
 	"github.com/sharukhh69/payment/internal/wallet"
@@ -76,6 +77,13 @@ func main() {
 		logger.Error("failed to initialize telemetry", "err", err)
 		os.Exit(1)
 	}
+
+	pprofSrv := pprof.Start(cfg.Pprof.Enabled, cfg.Pprof.Addr, logger)
+	defer func() {
+		shutCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+		defer cancel()
+		_ = pprofSrv.Shutdown(shutCtx)
+	}()
 
 	pool, err := postgres.NewPool(ctx, cfg.DatabaseURL, cfg.DBMaxConns)
 	if err != nil {

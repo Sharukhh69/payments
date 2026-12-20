@@ -6,6 +6,7 @@ import (
 
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/keepalive"
 
 	walletv1 "github.com/sharukhh69/payment/gen/wallet/v1"
 	"github.com/sharukhh69/payment/internal/platform/grpcx"
@@ -65,6 +66,11 @@ type Client struct {
 func New(target string, opts ...grpc.DialOption) (*Client, error) {
 	baseOpts := []grpc.DialOption{
 		grpc.WithStatsHandler(otelgrpc.NewClientHandler()),
+		grpc.WithKeepaliveParams(keepalive.ClientParameters{
+			Time:                30 * time.Second,
+			Timeout:             10 * time.Second,
+			PermitWithoutStream: true,
+		}),
 		grpc.WithDefaultServiceConfig(serviceConfigJSON),
 		grpc.WithChainUnaryInterceptor(
 			grpcx.PropagateRequestID(),
