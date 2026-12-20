@@ -22,6 +22,7 @@ type reconcileConfig struct {
 	Interval            time.Duration
 	StuckSLA            time.Duration
 	RunTimeout          time.Duration
+	Pprof               config.PprofConfig
 	Telemetry           config.TelemetryConfig
 }
 
@@ -72,6 +73,7 @@ func loadConfig() (reconcileConfig, error) {
 		Interval:            interval,
 		StuckSLA:            stuckSLA,
 		RunTimeout:          runTimeout,
+		Pprof:               env.Pprof(),
 		Telemetry:           env.Telemetry(),
 	}
 

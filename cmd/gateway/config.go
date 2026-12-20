@@ -26,6 +26,7 @@ type gatewayConfig struct {
 	UserRateLimit    int
 	CORSOrigins      []string
 	GRPCTLS          config.GRPCTLSConfig
+	Pprof            config.PprofConfig
 	Telemetry        config.TelemetryConfig
 }
 
@@ -95,6 +96,7 @@ func loadConfig() (gatewayConfig, error) {
 		UserRateLimit:    userLimit,
 		CORSOrigins:      corsOrigins,
 		GRPCTLS:          env.GRPCTLS(),
+		Pprof:            env.Pprof(),
 		Telemetry:        env.Telemetry(),
 	}
 

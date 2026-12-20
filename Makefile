@@ -8,7 +8,7 @@ BASE_URL ?= http://localhost:8080
 K6_VUS ?= 20
 K6_DURATION ?= 30s
 
-.PHONY: migrate-up migrate-down migrate-version migrate-new sqlc buf-lint buf-breaking generate keys gen-certs test test-unit test-integration test-race loadtest build lint ci-check docker-build docker-build-service run-wallet run-auth run-gateway run-eventlog run-notification run-reconcile
+.PHONY: migrate-up migrate-down migrate-version migrate-new sqlc buf-lint buf-breaking generate keys gen-certs test test-unit test-integration test-race bench pprof loadtest build lint ci-check docker-build docker-build-service run-wallet run-auth run-gateway run-eventlog run-notification run-reconcile
 
 migrate-up:
 	migrate -path $(MIGRATIONS_DIR) -database "$(DB_URL)" up
@@ -54,6 +54,12 @@ test-integration:
 
 test-race:
 	go test -race -count=1 -v ./...
+
+bench:
+	go test -run=^$$ -bench=. -benchmem -count=3 ./internal/fx/... ./internal/webhook/... ./internal/risk/... ./internal/reconciliation/... ./internal/platform/httpx/...
+
+pprof:
+	go tool pprof -http=:6061 http://127.0.0.1:6060/debug/pprof/profile?seconds=15
 
 loadtest:
 	k6 run -e BASE_URL=$(BASE_URL) -e VUS=$(K6_VUS) -e DURATION=$(K6_DURATION) loadtest/payments.js

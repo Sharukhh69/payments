@@ -23,6 +23,7 @@ type walletConfig struct {
 	NATSReplicas     int
 	JWTPublicKeyFile string
 	GRPCTLS          config.GRPCTLSConfig
+	Pprof            config.PprofConfig
 	Telemetry        config.TelemetryConfig
 }
 
@@ -64,6 +65,7 @@ func loadConfig() (walletConfig, error) {
 		NATSReplicas:     natsReplicas,
 		JWTPublicKeyFile: env.Required("WALLET_JWT_PUBLIC_KEY_FILE"),
 		GRPCTLS:          env.GRPCTLS(),
+		Pprof:            env.Pprof(),
 		Telemetry:        env.Telemetry(),
 	}
 

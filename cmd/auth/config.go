@@ -22,6 +22,7 @@ type authConfig struct {
 	AccessTokenTTL    time.Duration
 	RefreshTokenTTL   time.Duration
 	GRPCTLS           config.GRPCTLSConfig
+	Pprof             config.PprofConfig
 	Telemetry         config.TelemetryConfig
 }
 
@@ -67,6 +68,7 @@ func loadConfig() (authConfig, error) {
 		AccessTokenTTL:    accessTTL,
 		RefreshTokenTTL:   refreshTTL,
 		GRPCTLS:           env.GRPCTLS(),
+		Pprof:             env.Pprof(),
 		Telemetry:         env.Telemetry(),
 	}
 

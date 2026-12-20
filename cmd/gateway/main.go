@@ -17,6 +17,7 @@ import (
 	"github.com/sharukhh69/payment/internal/platform/grpcx"
 	"github.com/sharukhh69/payment/internal/platform/logging"
 	"github.com/sharukhh69/payment/internal/platform/metrics"
+	"github.com/sharukhh69/payment/internal/platform/pprof"
 	platformredis "github.com/sharukhh69/payment/internal/platform/redis"
 	"github.com/sharukhh69/payment/internal/platform/telemetry"
 	"github.com/sharukhh69/payment/internal/wallet/walletclient"
@@ -65,6 +66,13 @@ func main() {
 		logger.Error("failed to initialize telemetry", "err", err)
 		os.Exit(1)
 	}
+
+	pprofSrv := pprof.Start(cfg.Pprof.Enabled, cfg.Pprof.Addr, logger)
+	defer func() {
+		shutCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
+		defer cancel()
+		_ = pprofSrv.Shutdown(shutCtx)
+	}()
 
 	rdb, err := platformredis.NewClient(ctx, cfg.RedisURL, logger)
 	if err != nil {
