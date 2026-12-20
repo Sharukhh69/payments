@@ -74,3 +74,16 @@ sql:
         emit_empty_slices: true
         emit_enum_valid_method: true
         overrides: *pg_overrides
+
+  - engine: "postgresql"
+    queries: "db/reconciliation/queries"
+    schema: "db/reconciliation/migrations"
+    gen:
+      go:
+        package: "recondb"
+        out: "internal/reconciliation/recondb"
+        sql_package: "pgx/v5"
+        emit_json_tags: true
+        emit_empty_slices: true
+        emit_enum_valid_method: true
+        overrides: *pg_overrides

@@ -1,5 +1,5 @@
 SERVICE ?= wallet
-SERVICES := auth eventlog gateway notification transfer wallet
+SERVICES := auth eventlog gateway notification reconcile transfer wallet
 IMAGE_PREFIX ?= payment
 MIGRATIONS_DIR ?= db/$(SERVICE)/migrations
 DB_URL ?= postgres://payments:payments@localhost:5432/$(SERVICE)?sslmode=disable
@@ -8,7 +8,7 @@ BASE_URL ?= http://localhost:8080
 K6_VUS ?= 20
 K6_DURATION ?= 30s
 
-.PHONY: migrate-up migrate-down migrate-version migrate-new sqlc buf-lint buf-breaking generate keys test test-unit test-integration test-race loadtest build lint ci-check docker-build docker-build-service run-wallet run-auth run-gateway run-eventlog run-notification
+.PHONY: migrate-up migrate-down migrate-version migrate-new sqlc buf-lint buf-breaking generate keys gen-certs test test-unit test-integration test-race loadtest build lint ci-check docker-build docker-build-service run-wallet run-auth run-gateway run-eventlog run-notification run-reconcile
 
 migrate-up:
 	migrate -path $(MIGRATIONS_DIR) -database "$(DB_URL)" up
@@ -39,6 +39,9 @@ generate: sqlc
 
 keys:
 	go run ./scripts/genkeys.go
+
+gen-certs:
+	bash ./scripts/gen-certs.sh certs
 
 test:
 	go test -v ./...
@@ -101,3 +104,6 @@ run-eventlog:
 
 run-notification:
 	NOTIFICATION_DATABASE_URL="postgres://payments:payments@localhost:5432/notification?sslmode=disable" go run -ldflags "-X main.version=$(VERSION)" ./cmd/notification
+
+run-reconcile:
+	RECONCILE_DATABASE_URL="postgres://payments:payments@localhost:5432/reconciliation?sslmode=disable" RECONCILE_WALLET_DATABASE_URL="postgres://payments:payments@localhost:5432/wallet?sslmode=disable" RECONCILE_TRANSFER_DATABASE_URL="postgres://payments:payments@localhost:5432/transfer?sslmode=disable" go run -ldflags "-X main.version=$(VERSION)" ./cmd/reconcile
